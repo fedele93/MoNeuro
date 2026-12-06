@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, infoConfigurazione } from './supabase'
+import { supabase, infoConfigurazione, locale, INDIRIZZO_APP } from './supabase'
 import Foglio from './Foglio'
 import * as push from './push'
 import { oggiLocale } from './tempi'
 
-export const INDIRIZZO_APP = new URL(import.meta.env.BASE_URL, location.origin).href
+export { INDIRIZZO_APP }
 
 /** password provvisoria facile da dettare: Neuro-kmtr-4821 */
 export function passwordProvvisoria() {
@@ -63,15 +63,37 @@ function Condividi({ testo, mostraToast }) {
 
 const scaduto = (u) => u.scadenza && u.scadenza < oggiLocale()
 
-export default function Amministrazione({ chiudi, mostraToast, session, iniziale, aggiornaConteggio, reparti = [], caricaReparti }) {
+/** amministratore di ospedale oppure super amministratore */
+export const èAdmin = (p) => p?.ruolo === 'admin' || p?.ruolo === 'super'
+export const èSuper = (p) => p?.ruolo === 'super'
+const NOMI_RUOLO = { medico: 'Medico', admin: 'Amministratore', super: 'Super amministratore' }
+
+/**
+ * @param profilo  il mio profilo (ruolo e ospedale): decide cosa posso vedere e fare.
+ *   - amministratore di ospedale: richieste, utenti e reparti del PROPRIO ospedale;
+ *   - super amministratore: in più crea gli ospedali, vede tutti gli utenti e sceglie il loro ospedale.
+ *   Le stesse regole sono imposte dal database (vedi supabase/2-ospedali-rubrica.sql): l'app le rispecchia soltanto.
+ */
+export default function Amministrazione({ chiudi, mostraToast, session, iniziale, aggiornaConteggio, reparti = [], caricaReparti, io: profilo }) {
   const io = session.user.id
-  const [tab, setTab] = useState(iniziale || 'richieste')
+  const sono = { super: èSuper(profilo), ospedale_id: profilo?.ospedale_id ?? null }
+  // elenco degli ospedali: null finché non è caricato; resta null se il database non ha ancora gli ospedali (versione precedente)
+  const [ospedali, setOspedali] = useState(null)
+  const caricaOspedali = useCallback(async () => {
+    if (locale) return
+    const { data, error } = await supabase.from('ospedali').select('*').order('nome')
+    setOspedali(error ? null : data)
+  }, [])
+  useEffect(() => { caricaOspedali() }, [caricaOspedali])
+  const nomeOspedale = (id) => ospedali?.find((o) => o.id === id)?.nome ?? (id ? '…' : 'nessun ospedale')
+  const [tab, setTab] = useState(locale ? 'reparti' : iniziale || 'richieste')
   const [richieste, setRichieste] = useState(null)
   const [utenti, setUtenti] = useState(null)
   const [vista, setVista] = useState(null)
   const [occupato, setOccupato] = useState(false)
 
   const carica = useCallback(async () => {
+    if (locale) return // senza server non ci sono né richieste di accesso né altri utenti
     const [r, u] = await Promise.all([
       supabase.from('richieste_accesso').select('*').eq('stato', 'in_attesa').order('creata_il'),
       supabase.from('profili').select('*').order('nome'),
@@ -93,11 +115,11 @@ export default function Amministrazione({ chiudi, mostraToast, session, iniziale
 
   // ----- sotto-schermate
   if (vista?.tipo === 'crea') {
-    return <CreaUtente {...{ chiudi, mostraToast, occupato, setOccupato }} richiesta={vista.richiesta}
+    return <CreaUtente {...{ chiudi, mostraToast, occupato, setOccupato, sono, ospedali }} richiesta={vista.richiesta} predefiniti={vista.predefiniti}
       indietro={() => setVista(null)} fatto={(testo) => { setVista({ tipo: 'fatto', testo }); carica() }} />
   }
   if (vista?.tipo === 'utente') {
-    return <SchedaUtente {...{ chiudi, mostraToast, occupato, setOccupato, io }} u={vista.u}
+    return <SchedaUtente {...{ chiudi, mostraToast, occupato, setOccupato, io, sono, ospedali }} u={vista.u}
       indietro={() => { setVista(null); carica() }} fatto={(testo) => { setVista({ tipo: 'fatto', testo }); carica() }} />
   }
   if (vista?.tipo === 'fatto') {
@@ -110,12 +132,16 @@ export default function Amministrazione({ chiudi, mostraToast, session, iniziale
 
   const attesa = richieste?.length ?? 0
   return (
-    <Foglio titolo="Amministrazione" chiudi={chiudi}>
-      <div className="schede">
-        {[['richieste', `Richieste${attesa ? ` (${attesa})` : ''}`], ['utenti', 'Utenti'], ['reparti', 'Reparti'], ['notifiche', 'Notifiche']].map(([k, t]) => (
+    <Foglio titolo={locale ? 'Reparti e letti' : 'Amministrazione'} chiudi={chiudi}>
+      {!locale && <div className="schede">
+        {[['richieste', `Richieste${attesa ? ` (${attesa})` : ''}`], ['utenti', 'Utenti'], ['reparti', 'Reparti'],
+          // gli ospedali li gestisce solo il super; le chiavi delle notifiche sono uniche per tutti, quindi anche quelle
+          ...(sono.super ? [['ospedali', 'Ospedali']] : []),
+          ...(sono.super || !ospedali ? [['notifiche', 'Notifiche']] : []),
+        ].map(([k, t]) => (
           <button key={k} className={`scheda ${tab === k ? 'attiva' : ''}`} onClick={() => setTab(k)}>{t}</button>
         ))}
-      </div>
+      </div>}
 
       {tab === 'richieste' && (
         <div className="elenco-admin">
@@ -129,6 +155,7 @@ export default function Amministrazione({ chiudi, mostraToast, session, iniziale
               <div className="cresce">
                 <b>{r.nome}</b><br />
                 <span className="grigio piccolo">{r.email}</span>
+                {ospedali && <><br /><span className="tag">{nomeOspedale(r.ospedale_id)}</span></>}
                 {r.messaggio && <p className="piccolo">{r.messaggio}</p>}
                 <span className="grigio piccolo">{new Date(r.creata_il).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</span>
               </div>
@@ -152,6 +179,8 @@ export default function Amministrazione({ chiudi, mostraToast, session, iniziale
                 <span className="grigio piccolo">{u.email}</span>
               </div>
               <div className="tags">
+                {sono.super && ospedali && <span className="tag">{nomeOspedale(u.ospedale_id)}</span>}
+                {u.ruolo === 'super' && <span className="tag admin">Super amministratore</span>}
                 {u.ruolo === 'admin' && <span className="tag admin">Amministratore</span>}
                 {!u.attivo && <span className="tag spento">Bloccato</span>}
                 {u.attivo && scaduto(u) && <span className="tag spento">Scaduto</span>}
@@ -164,7 +193,15 @@ export default function Amministrazione({ chiudi, mostraToast, session, iniziale
         </div>
       )}
 
-      {tab === 'reparti' && <GestioneReparti reparti={reparti} caricaReparti={caricaReparti} mostraToast={mostraToast} />}
+      {tab === 'reparti' && (sono.super && ospedali && !sono.ospedale_id
+        ? <p className="info">Il tuo account non è assegnato a un ospedale: reparti e letti si gestiscono dentro un ospedale.
+            Crea l'ospedale nella scheda <b>Ospedali</b>, poi assegnati a esso dalla tua scheda in <b>Utenti</b>.</p>
+        : <GestioneReparti reparti={reparti} caricaReparti={caricaReparti} mostraToast={mostraToast} />)}
+
+      {tab === 'ospedali' && sono.super && (
+        <GestioneOspedali ospedali={ospedali} utenti={utenti} caricaOspedali={caricaOspedali} mostraToast={mostraToast}
+          nuovoAmministratore={(o) => setVista({ tipo: 'crea', predefiniti: { ospedale_id: o.id, ruolo: 'admin' } })} />
+      )}
 
       {tab === 'notifiche' && <ConfiguraNotifiche mostraToast={mostraToast} />}
     </Foglio>
@@ -318,7 +355,100 @@ function GestioneReparti({ reparti, caricaReparti, mostraToast }) {
   )
 }
 
-function CampiAccount({ v, set, conPassword = true }) {
+// ---------------------------------------------------------------- OSPEDALI (solo super amministratore)
+function GestioneOspedali({ ospedali, utenti, caricaOspedali, mostraToast, nuovoAmministratore }) {
+  const [nuovo, setNuovo] = useState(null)       // nome del nuovo ospedale
+  const [modifica, setModifica] = useState(null) // { id, nome }
+  const errore = (e) => mostraToast(
+    /duplicate|unique/i.test(e.message) ? 'Esiste già un ospedale con questo nome'
+      : /foreign key/i.test(e.message) ? 'L\'ospedale ha ancora utenti o reparti: spostali o eliminali prima'
+        : e.message, null, 'errore')
+  if (ospedali === null) {
+    return <p className="info">Il database non ha ancora la gestione degli ospedali: va eseguito lo script
+      <code> 2-ospedali-rubrica.sql</code> (vedi <code>supabase/LEGGIMI.md</code>).</p>
+  }
+  async function crea(e) {
+    e.preventDefault()
+    const { error } = await supabase.from('ospedali').insert({ nome: nuovo.trim() })
+    if (error) return errore(error)
+    mostraToast(`Ospedale "${nuovo.trim()}" creato`)
+    setNuovo(null)
+    caricaOspedali()
+  }
+  async function rinomina(e) {
+    e.preventDefault()
+    const { error } = await supabase.from('ospedali').update({ nome: modifica.nome.trim() }).eq('id', modifica.id)
+    if (error) return errore(error)
+    setModifica(null)
+    caricaOspedali()
+  }
+  async function elimina(o) {
+    if (!confirm(`Eliminare l'ospedale "${o.nome}"? Si può fare solo se non ha più utenti né reparti. Verranno cancellati la sua rubrica e i suoi pacchetti.`)) return
+    const { error } = await supabase.from('ospedali').delete().eq('id', o.id)
+    if (error) return errore(error)
+    setModifica(null)
+    caricaOspedali()
+  }
+  if (nuovo !== null) {
+    return (
+      <form className="form" onSubmit={crea}>
+        <h3>Nuovo ospedale</h3>
+        <label>Nome
+          <input value={nuovo} onChange={(e) => setNuovo(e.target.value)} placeholder="es. Ospedale di Monopoli" autoFocus required />
+        </label>
+        <p className="grigio piccolo">Dopo averlo creato, nomina il suo amministratore: sarà lui a creare utenti, reparti, letti e rubrica.</p>
+        <div className="bottoni">
+          <button className="btn primario" disabled={!nuovo.trim()}>Crea ospedale</button>
+          <button type="button" className="btn" onClick={() => setNuovo(null)}>Annulla</button>
+        </div>
+      </form>
+    )
+  }
+  if (modifica) {
+    const o = ospedali.find((x) => x.id === modifica.id)
+    return (
+      <div className="form">
+        <form className="form" onSubmit={rinomina}>
+          <h3>Modifica ospedale</h3>
+          <label>Nome
+            <input value={modifica.nome} onChange={(e) => setModifica({ ...modifica, nome: e.target.value })} autoFocus required />
+          </label>
+          <div className="bottoni">
+            <button className="btn primario" disabled={!modifica.nome.trim()}>Rinomina</button>
+            <button type="button" className="btn" onClick={() => setModifica(null)}>Annulla</button>
+          </div>
+        </form>
+        <div className="sezione">
+          <button className="btn" onClick={() => nuovoAmministratore(o)}>+ Nuovo amministratore di questo ospedale</button>
+          <button className="btn pericolo" onClick={() => elimina(o)}>Elimina ospedale</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="elenco-admin">
+      <button className="btn primario largo" onClick={() => setNuovo('')}>+ Nuovo ospedale</button>
+      {ospedali.length === 0 && <p className="grigio">Nessun ospedale. Creane uno, poi nomina il suo amministratore.</p>}
+      {ospedali.map((o) => {
+        const suoi = (utenti || []).filter((u) => u.ospedale_id === o.id)
+        const admin = suoi.filter((u) => èAdmin(u) && u.attivo)
+        return (
+          <button key={o.id} className="riga-admin cliccabile" onClick={() => setModifica({ id: o.id, nome: o.nome })}>
+            <div className="cresce">
+              <b>{o.nome}</b><br />
+              <span className="grigio piccolo">{suoi.length} {suoi.length === 1 ? 'utente' : 'utenti'} · {admin.length
+                ? `amministratore: ${admin.map((u) => u.nome || u.email).join(', ')}` : 'nessun amministratore'}</span>
+            </div>
+            <span className="freccia">✎</span>
+          </button>
+        )
+      })}
+      <p className="grigio piccolo">Dall'app non vedi pazienti e reparti degli altri ospedali: ogni ospedale vede solo i propri dati.</p>
+    </div>
+  )
+}
+
+function CampiAccount({ v, set, conPassword = true, sono, ospedali }) {
   return (
     <>
       <label>Nome e cognome
@@ -337,11 +467,21 @@ function CampiAccount({ v, set, conPassword = true }) {
           </div>
         </label>
       )}
+      {sono?.super && ospedali && v.ospedale_id !== undefined && (
+        <label>Ospedale
+          <select value={v.ospedale_id || ''} onChange={(e) => set({ ...v, ospedale_id: e.target.value || null })} required>
+            <option value="">— scegli —</option>
+            {ospedali.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+          </select>
+        </label>
+      )}
       <label>Ruolo
-        <select value={v.ruolo} onChange={(e) => set({ ...v, ruolo: e.target.value })}>
-          <option value="medico">Medico</option>
-          <option value="admin">Amministratore (gestisce utenti e richieste)</option>
-        </select>
+        {v.ruolo === 'super' ? <p className="grigio piccolo">{NOMI_RUOLO.super} (si cambia solo dal database)</p> : (
+          <select value={v.ruolo} onChange={(e) => set({ ...v, ruolo: e.target.value })}>
+            <option value="medico">Medico</option>
+            <option value="admin">Amministratore dell'ospedale (utenti, reparti, letti, rubrica)</option>
+          </select>
+        )}
       </label>
       <label>Accesso valido fino al <span className="grigio">(vuoto = senza scadenza)</span>
         <div className="riga-form">
@@ -362,10 +502,13 @@ function CampiAccount({ v, set, conPassword = true }) {
   )
 }
 
-function CreaUtente({ chiudi, indietro, fatto, mostraToast, richiesta, occupato, setOccupato }) {
+function CreaUtente({ chiudi, indietro, fatto, mostraToast, richiesta, predefiniti, occupato, setOccupato, sono, ospedali }) {
   const [v, setV] = useState({
     nome: richiesta?.nome ?? '', email: richiesta?.email ?? '', password: passwordProvvisoria(),
     ruolo: 'medico', scadenza: '',
+    // l'ospedale conta solo per il super: per l'amministratore di ospedale il server usa sempre il suo
+    ospedale_id: richiesta?.ospedale_id ?? sono.ospedale_id ?? null,
+    ...predefiniti,
   })
   async function crea(e) {
     e.preventDefault()
@@ -382,19 +525,22 @@ function CreaUtente({ chiudi, indietro, fatto, mostraToast, richiesta, occupato,
     <Foglio titolo={richiesta ? 'Approva richiesta' : 'Nuovo utente'} chiudi={chiudi} indietro={indietro}>
       <form className="form" onSubmit={crea}>
         {richiesta?.messaggio && <p className="info">“{richiesta.messaggio}”</p>}
-        <CampiAccount v={v} set={setV} />
+        <CampiAccount v={v} set={setV} sono={sono} ospedali={ospedali} />
         <button className="btn primario" disabled={occupato}>{occupato ? 'Creazione…' : 'Crea account'}</button>
       </form>
     </Foglio>
   )
 }
 
-function SchedaUtente({ chiudi, indietro, fatto, mostraToast, u, io, occupato, setOccupato }) {
-  const [v, setV] = useState({ nome: u.nome, ruolo: u.ruolo, scadenza: u.scadenza || '', attivo: u.attivo })
+function SchedaUtente({ chiudi, indietro, fatto, mostraToast, u, io, occupato, setOccupato, sono, ospedali }) {
+  const [v, setV] = useState({ nome: u.nome, ruolo: u.ruolo, scadenza: u.scadenza || '', attivo: u.attivo, ospedale_id: u.ospedale_id ?? null })
   async function salva(e) {
     e.preventDefault()
     const { error } = await supabase.from('profili')
-      .update({ nome: v.nome.trim(), ruolo: v.ruolo, scadenza: v.scadenza || null, attivo: v.attivo }).eq('id', u.id)
+      .update({
+        nome: v.nome.trim(), ruolo: v.ruolo, scadenza: v.scadenza || null, attivo: v.attivo,
+        ...(sono.super && ospedali ? { ospedale_id: v.ospedale_id } : {}), // l'ospedale lo cambia solo il super
+      }).eq('id', u.id)
     if (error) return mostraToast(error.message, null, 'errore')
     mostraToast('Salvato')
     indietro()
@@ -423,7 +569,7 @@ function SchedaUtente({ chiudi, indietro, fatto, mostraToast, u, io, occupato, s
     <Foglio titolo={u.nome || u.email} chiudi={chiudi} indietro={indietro}>
       <form className="form" onSubmit={salva}>
         <p className="grigio piccolo">{u.email}</p>
-        <CampiAccount v={v} set={setV} conPassword={false} />
+        <CampiAccount v={v} set={setV} conPassword={false} sono={sono} ospedali={ospedali} />
         <label className="spunta">
           <input type="checkbox" checked={v.attivo} onChange={(e) => setV({ ...v, attivo: e.target.checked })} disabled={u.id === io} />
           Account attivo (togli la spunta per bloccare subito l'accesso)

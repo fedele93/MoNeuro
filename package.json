@@ -1,11 +1,12 @@
 {
   "name": "neuro-reparto",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "strumenti": "node scripts/prendi-strumenti.mjs",
+    "dev": "node scripts/prendi-strumenti.mjs && vite",
+    "build": "node scripts/prendi-strumenti.mjs && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

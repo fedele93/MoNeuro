@@ -2,3 +2,18 @@ node_modules
 dist
 .env
 .env.local
+
+# Presi da "Neurologia per schemi" a ogni costruzione (scripts/prendi-strumenti.mjs): non si versionano qui.
+src/sdo/
+src/impegnative/
+src/strumenti/
+public/data/
+public/prontuario.html
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore

@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { supabase, configurato } from './supabase'
+import { supabase, configurato, locale, collega, scollega, serverSalvato, INDIRIZZO_APP } from './supabase'
+import { esportaBackup, importaBackup, riepilogoDati } from './locale'
+import { salvaFile, condividiFile, puoCondividere } from './dispositivo'
+import Sdo from './sdo/Sdo'
+import Impegnative from './impegnative/Impegnative'
+import Consulenze from './consulenze/Consulenze'
+import Rubrica from './rubrica/Rubrica'
+import { contaCodici } from './sdo/motore'
 import * as push from './push'
 import Foglio from './Foglio'
-import Amministrazione from './Amministrazione'
+import Amministrazione, { èAdmin, èSuper } from './Amministrazione'
 import { INDAGINI, èIndagine } from './indagini'
 import * as T from './tempi'
 
 // ---------------------------------------------------------------- utilità
+// il sito di studio da cui questa app prende Codici SDO, Impegnative e prontuario
+const SITO_SCHEMI = 'https://fedele93.github.io/Neurologia-per-schemi/'
 export const GUARDIA = 'guardia'
 export const GRAVITA = [
   { v: 0, nome: 'Nessuna segnalazione', breve: '' },
@@ -111,14 +120,19 @@ function spiegaErroreLogin(e) {
   if (c === 'email_not_confirmed' || /not confirmed/i.test(m))
     return 'Account non ancora confermato: in Supabase ricrea l\'utente spuntando "Auto Confirm User".'
   if (/api key|apikey|jwt|unauthorized|no api key/i.test(m) || e?.status === 401)
-    return 'Chiave Supabase non valida nella configurazione dell\'app (VITE_SUPABASE_ANON_KEY).'
+    return 'La chiave pubblica del server non è valida: scollega il server e ricollegalo con la chiave giusta.'
   if (/failed to fetch|network|load failed|fetch/i.test(m))
-    return 'Impossibile collegarsi al server: controlla la connessione o l\'indirizzo Supabase (VITE_SUPABASE_URL).'
+    return 'Impossibile collegarsi al server: controlla la connessione o l\'indirizzo del server.'
   return `Accesso non riuscito: ${m || 'errore sconosciuto'}`
 }
 
 function RichiestaAccesso({ indietro }) {
-  const [v, setV] = useState({ nome: '', email: '', messaggio: '' })
+  const [v, setV] = useState({ nome: '', email: '', messaggio: '', ospedale_id: '' })
+  // elenco degli ospedali (i soli nomi sono leggibili anche senza login); vuoto se il database non li ha ancora
+  const [ospedali, setOspedali] = useState([])
+  useEffect(() => {
+    supabase.from('ospedali').select('id, nome').order('nome').then(({ data }) => setOspedali(data || []))
+  }, [])
   const [msg, setMsg] = useState('')
   const [inviata, setInviata] = useState(false)
   const [occupato, setOccupato] = useState(false)
@@ -128,6 +142,7 @@ function RichiestaAccesso({ indietro }) {
     setMsg('')
     const { error } = await supabase.from('richieste_accesso').insert({
       nome: v.nome.trim(), email: v.email.trim().toLowerCase(), messaggio: v.messaggio.trim(),
+      ...(ospedali.length ? { ospedale_id: v.ospedale_id || null } : {}),
     })
     setOccupato(false)
     if (!error) return setInviata(true)
@@ -156,6 +171,14 @@ function RichiestaAccesso({ indietro }) {
         <label>Email
           <input type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} required />
         </label>
+        {ospedali.length > 0 && (
+          <label>Ospedale
+            <select value={v.ospedale_id} onChange={(e) => setV({ ...v, ospedale_id: e.target.value })} required>
+              <option value="">— scegli —</option>
+              {ospedali.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+            </select>
+          </label>
+        )}
         <label>Ruolo / reparto <span className="grigio">(facoltativo)</span>
           <input value={v.messaggio} onChange={(e) => setV({ ...v, messaggio: e.target.value })} maxLength={500}
             placeholder="es. Specializzando 2° anno" />
@@ -191,7 +214,7 @@ function Login() {
   async function recupera() {
     if (!email.trim()) return setMsg('Scrivi prima la tua email.')
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: new URL(import.meta.env.BASE_URL, location.origin).href,
+      redirectTo: INDIRIZZO_APP,
     })
     setMsg(error ? error.message : 'Ti abbiamo inviato un\'email per reimpostare la password.')
   }
@@ -200,7 +223,7 @@ function Login() {
   return (
     <div className="centro">
       <form className="box" onSubmit={entra}>
-        <img src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" className="logo" />
+        <img src="./icon-192.png" alt="" className="logo" />
         <h1>Neuro Reparto</h1>
         <label>Email
           <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -212,6 +235,10 @@ function Login() {
         <button className="btn primario" disabled={occupato}>{occupato ? 'Accesso…' : 'Entra'}</button>
         <button type="button" className="btn link" onClick={recupera}>Password dimenticata?</button>
         <button type="button" className="btn" onClick={() => setRichiedi(true)}>Non hai un account? Richiedi accesso</button>
+        <button type="button" className="btn link" onClick={() => {
+          if (confirm('Scollegare il server e usare l\'app solo su questo dispositivo? I dati sul server restano dove sono.')) scollega()
+        }}>Usa senza server (dati solo su questo dispositivo)</button>
+        <a className="btn link" href={SITO_SCHEMI}>Neurologia per schemi (sito) ›</a>
         <Crediti />
       </form>
     </div>
@@ -258,6 +285,8 @@ function Principale({ session }) {
   const [live, setLive] = useState(false)
   const [caricato, setCaricato] = useState(false)
   const [modale, setModale] = useState(null)
+  // schermata a tutto schermo aperta sopra il reparto (strumenti): { tipo: 'sdo', paziente? }
+  const [vista, setVista] = useState(vistaDaIndirizzo)
   const [toast, setToast] = useState(null)
   const [pacchetti, setPacchetti] = useState([])
   const [medici, setMedici] = useState([])          // profili completi (attivi e no)
@@ -304,7 +333,7 @@ function Principale({ session }) {
   }, [])
 
   // amministratori: richieste di accesso in attesa (e apertura da notifica)
-  const admin = io?.ruolo === 'admin'
+  const admin = èAdmin(io)
   useEffect(() => {
     if (!admin) return
     supabase.from('richieste_accesso').select('id', { count: 'exact', head: true }).eq('stato', 'in_attesa')
@@ -316,6 +345,14 @@ function Principale({ session }) {
       history.replaceState(null, '', u)
     }
   }, [admin])
+
+  // nome del mio ospedale (solo online, e solo se il database ha già gli ospedali)
+  const [nomeOspedale, setNomeOspedale] = useState('')
+  const mioOspedale = io?.ospedale_id
+  useEffect(() => {
+    if (locale || !mioOspedale) return setNomeOspedale('')
+    supabase.from('ospedali').select('nome').eq('id', mioOspedale).maybeSingle().then(({ data }) => setNomeOspedale(data?.nome || ''))
+  }, [mioOspedale])
 
   // reparti: letti dal database (nomi e numero di letti non sono scritti nel codice)
   const caricaReparti = useCallback(async () => {
@@ -628,6 +665,34 @@ function Principale({ session }) {
       })
     : lettiRep
 
+  if (vista) {
+    // il paziente va riletto dall'elenco: così i dati mostrati sono sempre quelli aggiornati
+    const paz = vista.paziente ? pazienti.find((p) => p.id === vista.paziente.id) ?? vista.paziente : null
+    const chiudiVista = () => {
+      if (location.hash) history.replaceState(null, '', location.pathname + location.search)
+      setVista(null)
+    }
+    if (vista.tipo === 'sdo') return <VistaSdo paziente={paz} az={az} chiudi={chiudiVista} />
+    if (vista.tipo === 'impegnative') return <VistaImpegnative paziente={paz} az={az} chiudi={chiudiVista} />
+    if (vista.tipo === 'rubrica') {
+      return (
+        <>
+          <Rubrica puoModificare={admin} ospedale={nomeOspedale} mostraToast={mostraToast} chiudi={chiudiVista} />
+          {toast && <div className={`toast ${toast.tipo || ''}`} role="status"><span>{toast.testo}</span></div>}
+        </>
+      )
+    }
+    if (vista.tipo === 'consulenze' && locale) {
+      return (
+        <>
+          <Consulenze idIniziale={vista.id} daPaziente={vista.daPaziente} mostraToast={mostraToast}
+            chiudi={() => { chiudiVista(); caricaRef.current() /* un ricovero da consulenza ha aggiunto un paziente */ }} />
+          {toast && <div className={`toast ${toast.tipo || ''}`} role="status"><span>{toast.testo}</span></div>}
+        </>
+      )
+    }
+  }
+
   if (io && (!io.attivo || (io.scadenza && io.scadenza < T.oggiLocale()))) {
     return (
       <div className="centro">
@@ -641,6 +706,26 @@ function Principale({ session }) {
     )
   }
 
+  // online con più ospedali: un account senza ospedale non può vedere nulla (lo assegna un amministratore)
+  if (!locale && io && 'ospedale_id' in io && !io.ospedale_id && modale?.tipo !== 'admin') {
+    return (
+      <div className="centro">
+        <div className="box">
+          <h1>Nessun ospedale</h1>
+          {èSuper(io) ? (
+            <>
+              <p>Sei super amministratore, ma il tuo account non è ancora assegnato a un ospedale. Crea gli ospedali e i loro amministratori;
+                per lavorare in reparto assegnati a un ospedale dalla tua scheda in Utenti.</p>
+              <button className="btn primario" onClick={() => setModale({ tipo: 'admin', iniziale: 'ospedali' })}>Gestisci gli ospedali</button>
+            </>
+          ) : <p>Il tuo account non è ancora assegnato a un ospedale. Chiedi all'amministratore del tuo ospedale di completare la registrazione.</p>}
+          <button className="btn" onClick={() => supabase.auth.signOut()}>Esci</button>
+        </div>
+        {toast && <div className={`toast ${toast.tipo || ''}`} role="status"><span>{toast.testo}</span></div>}
+      </div>
+    )
+  }
+
   if (repartiCaricati && reparti.length === 0 && modale?.tipo !== 'admin') {
     return (
       <div className="centro">
@@ -649,13 +734,25 @@ function Principale({ session }) {
           {admin ? (
             <>
               <p>Per cominciare crea i reparti del tuo ospedale, con i loro letti. Potrai sempre aggiungerne, rinominarli o eliminarli in seguito.</p>
+              {locale && <p className="info">Stai usando l'app <b>senza server</b>: tutto quello che scrivi resta solo su questo dispositivo. Da ⚙︎ Impostazioni puoi salvare un backup o collegare un server.</p>}
               <button className="btn primario" onClick={() => setModale({ tipo: 'admin', iniziale: 'reparti' })}>Crea il primo reparto</button>
             </>
           ) : (
             <p>I reparti non sono ancora stati configurati. Chiedi a un amministratore dell'app di crearli da ⚙︎ Impostazioni → Amministrazione → Reparti.</p>
           )}
-          <button className="btn" onClick={() => supabase.auth.signOut()}>Esci</button>
+          {locale
+            ? <>
+                <button className="btn" onClick={() => setModale({ tipo: 'strumenti' })}>🧰 Strumenti (codici SDO, impegnative…)</button>
+                <button className="btn" onClick={() => setModale({ tipo: 'impostazioni' })}>⚙︎ Impostazioni (backup, server)</button>
+                <a className="btn link" href={SITO_SCHEMI}>Neurologia per schemi (sito) ›</a>
+              </>
+            : <button className="btn" onClick={() => supabase.auth.signOut()}>Esci</button>}
         </div>
+        {modale?.tipo === 'strumenti' && <Strumenti chiudi={() => setModale(null)} apriVista={setVista} />}
+        {modale?.tipo === 'impostazioni' && (
+          <Impostazioni chiudi={() => setModale(null)} session={session} profili={profili} setProfili={setProfili}
+            reparti={reparti} mostraToast={mostraToast} apri={setModale} io={io} richiesteAttesa={0} />
+        )}
         {toast && <div className={`toast ${toast.tipo || ''}`} role="status"><span>{toast.testo}</span></div>}
       </div>
     )
@@ -666,9 +763,12 @@ function Principale({ session }) {
       <header className="testata">
         <div className="riga-titolo">
           <h1>{repId === GUARDIA ? '🌙 Guardia' : repCorrente?.nome ?? 'Neuro Reparto'}</h1>
-          <span className={`stato ${live ? 'on' : ''}`} title={live ? 'Collegato in tempo reale' : 'Connessione…'}>
-            {live ? 'live' : '…'}
-          </span>
+          {locale
+            ? <span className="stato" title="I dati sono salvati solo su questo dispositivo">locale</span>
+            : <span className={`stato ${live ? 'on' : ''}`} title={live ? 'Collegato in tempo reale' : 'Connessione…'}>
+                {live ? 'live' : '…'}
+              </span>}
+          <button className="icona" aria-label="Strumenti" title="Strumenti" onClick={() => setModale({ tipo: 'strumenti' })}>🧰</button>
           <button className="icona" aria-label="Cerca paziente" onClick={() => setModale({ tipo: 'cerca' })}>🔍</button>
           <button className="icona impost" aria-label="Impostazioni" onClick={() => setModale({ tipo: 'impostazioni' })}>
             ⚙︎{admin && richiesteAttesa > 0 && <span className="pallino">{richiesteAttesa}</span>}
@@ -696,7 +796,7 @@ function Principale({ session }) {
           ))}
           <span>{occupati}/{lettiRep.length} letti</span>
           <span className="spazio" />
-          <button className={`mini ${soloMie ? 'attivo' : ''}`} onClick={() => setSoloMie((v) => !v)}>Mie</button>
+          {!locale && <button className={`mini ${soloMie ? 'attivo' : ''}`} onClick={() => setSoloMie((v) => !v)}>Mie</button>}
           <button className={`mini ${soloConAttivita ? 'attivo' : ''}`} onClick={() => {
             setSoloConAttivita((v) => { store.set('soloConAttivita', v ? '0' : '1'); return !v })
           }}>Con attività</button>
@@ -707,7 +807,7 @@ function Principale({ session }) {
       {repId === GUARDIA ? (
         <Guardia
           reparti={reparti} letti={letti} pazienti={pazienti} attivita={attivita} profili={profili}
-          az={az} apri={setModale} caricato={caricato}
+          az={az} apri={setModale} apriVista={setVista} caricato={caricato}
           mostraFatte={mostraFatte} setMostraFatte={setMostraFatte}
         />
       ) : (
@@ -725,6 +825,7 @@ function Principale({ session }) {
             profili={profili}
             az={az}
             apri={setModale}
+            apriVista={setVista}
             evidenziato={evidenzia && pazPerLetto[l.id]?.id === evidenzia}
             forzaAperta={soloMie || Boolean(filtroStato)}
           />
@@ -750,6 +851,7 @@ function Principale({ session }) {
           session={session}
           mostraToast={mostraToast}
           apri={setModale}
+          apriVista={setVista}
           pacchetti={pacchetti}
           caricaPacchetti={caricaPacchetti}
           attivita={attivita}
@@ -773,8 +875,116 @@ function Principale({ session }) {
   )
 }
 
+// ---------------------------------------------------------------- STRUMENTI
+// schermate che si possono aprire direttamente dall'indirizzo: …/reparto/index.html#sdo
+const VISTE_DA_INDIRIZZO = ['sdo', 'impegnative', 'consulenze', 'rubrica']
+/** #sdo, #impegnative, #consulenze oppure #consulenze/<id della consulenza aperta> */
+function vistaDaIndirizzo() {
+  const [tipo, id] = location.hash.slice(1).split('/')
+  return VISTE_DA_INDIRIZZO.includes(tipo) ? { tipo, id: id || undefined } : null
+}
+
+/** una riga: "434.91 · +2 secondarie · 1 procedura" oppure l'invito a codificare */
+function riassuntoSdo(c) {
+  if (!contaCodici(c)) return 'da codificare'
+  const parti = [c.principale || 'manca la principale']
+  if (c.secondarie?.length) parti.push(`+${c.secondarie.length} ${c.secondarie.length === 1 ? 'secondaria' : 'secondarie'}`)
+  if (c.procedure?.length) parti.push(`${c.procedure.length} ${c.procedure.length === 1 ? 'procedura' : 'procedure'}`)
+  return parti.join(' · ')
+}
+
+const CHIAVE_SDO_LIBERA = 'sdo:cartella' // la stessa chiave dello strumento SDO precedente: la cartella in corso non si perde
+
+/** Codici SDO a tutto schermo: per un paziente (la cartella sta nella sua scheda) o in ricerca libera */
+function VistaSdo({ paziente, az, chiudi }) {
+  const [attivita, setAttivita] = useState([])
+  const pid = paziente?.id
+  // per proporre le procedure servono TUTTE le attività eseguite del paziente, non solo quelle a schermo
+  useEffect(() => {
+    if (!pid) return
+    supabase.from('attivita').select('*').eq('paziente_id', pid).then(({ data }) =>
+      setAttivita((data || []).filter((a) => a.fatta || a.stato === 'da_scaricare')))
+  }, [pid])
+  const iniziale = useMemo(() => {
+    if (paziente) return paziente.sdo
+    try { return JSON.parse(localStorage.getItem(CHIAVE_SDO_LIBERA) || 'null') } catch { return null }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const pazRef = useRef(paziente)
+  pazRef.current = paziente
+  const salva = useCallback((cartella) => {
+    if (pazRef.current) az.modificaPaziente(pazRef.current, { sdo: cartella })
+    else { try { localStorage.setItem(CHIAVE_SDO_LIBERA, JSON.stringify(cartella)) } catch { /* ignora */ } }
+  }, [az])
+  return <Sdo paziente={paziente} cartellaIniziale={iniziale} salva={salva} attivita={attivita} chiudi={chiudi} />
+}
+
+const CHIAVE_IMPEGNATIVE_LIBERA = 'impegnative:lista'
+
+/** Impegnative a tutto schermo: per un paziente (la lista sta nella sua scheda) o in ricerca libera */
+function VistaImpegnative({ paziente, az, chiudi }) {
+  const iniziale = useMemo(() => {
+    if (paziente) return paziente.impegnative
+    try { return JSON.parse(localStorage.getItem(CHIAVE_IMPEGNATIVE_LIBERA) || 'null') } catch { return null }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const pazRef = useRef(paziente)
+  pazRef.current = paziente
+  const salva = useCallback((lista) => {
+    if (pazRef.current) az.modificaPaziente(pazRef.current, { impegnative: lista })
+    else { try { localStorage.setItem(CHIAVE_IMPEGNATIVE_LIBERA, JSON.stringify(lista)) } catch { /* ignora */ } }
+  }, [az])
+  return <Impegnative paziente={paziente} listaIniziale={iniziale} salva={salva} chiudi={chiudi} />
+}
+
+function Strumenti({ chiudi, apriVista }) {
+  const apri = (v) => { chiudi(); apriVista(v) }
+  return (
+    <Foglio titolo="🧰 Strumenti" chiudi={chiudi}>
+      <div className="elenco-admin">
+        <button className="riga-admin cliccabile" onClick={() => apri({ tipo: 'sdo' })}>
+          <span className="num">🏷</span>
+          <div className="cresce"><b>Codici SDO</b><br />
+            <span className="grigio piccolo">Ricerca libera ICD-9-CM, scenari e controlli. Per un paziente: riga “SDO” nella sua scheda.</span></div>
+          <span className="freccia">›</span>
+        </button>
+        <button className="riga-admin cliccabile" onClick={() => apri({ tipo: 'impegnative' })}>
+          <span className="num">📝</span>
+          <div className="cresce"><b>Impegnative</b><br />
+            <span className="grigio piccolo">Dicitura e codici del catalogo regionale Puglia, percorsi, testo da copiare.</span></div>
+          <span className="freccia">›</span>
+        </button>
+        {locale && (
+          <button className="riga-admin cliccabile" onClick={() => apri({ tipo: 'consulenze' })}>
+            <span className="num">🩺</span>
+            <div className="cresce"><b>Consulenze</b><br />
+              <span className="grigio piccolo">Appunti di guardia con promemoria per scenario; il testo della consulenza si compone da solo.</span></div>
+            <span className="freccia">›</span>
+          </button>
+        )}
+        <button className="riga-admin cliccabile" onClick={() => apri({ tipo: 'rubrica' })}>
+          <span className="num">☎</span>
+          <div className="cresce"><b>Rubrica</b><br />
+            <span className="grigio piccolo">Numeri utili dell'ospedale, da chiamare con un tocco.</span></div>
+          <span className="freccia">›</span>
+        </button>
+        <a className="riga-admin cliccabile" href="./prontuario.html">
+          <span className="num">💊</span>
+          <div className="cresce"><b>Prontuario</b><br />
+            <span className="grigio piccolo">Terapie per indicazione clinica (protetto da password, incluso nell'app).</span></div>
+          <span className="freccia">›</span>
+        </a>
+        <a className="riga-admin cliccabile" href={SITO_SCHEMI}>
+          <span className="num">⌂</span>
+          <div className="cresce"><b>Neurologia per schemi</b><br />
+            <span className="grigio piccolo">Il sito con schemi e flashcard (si apre nel browser, serve la rete).</span></div>
+          <span className="freccia">›</span>
+        </a>
+      </div>
+    </Foglio>
+  )
+}
+
 // ---------------------------------------------------------------- scheda letto
-function Letto({ letto, paziente, attivita, profili, az, apri, evidenziato, forzaAperta }) {
+function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, evidenziato, forzaAperta }) {
   const [testo, setTesto] = useState('')
   const [menuIndagini, setMenuIndagini] = useState(false)
   const [urgente, setUrgente] = useState(false)
@@ -846,6 +1056,25 @@ function Letto({ letto, paziente, attivita, profili, az, apri, evidenziato, forz
         )}
         {paziente.note && (
           <p className="note" onClick={() => apri({ tipo: 'paziente', paziente, letto })}>{paziente.note}</p>
+        )}
+        {/* codici della scheda di dimissione: esistono solo nell'archivio locale */}
+        {locale && (
+          <div className="righe-strumenti">
+            <button type="button" className="riga-strumento" onClick={() => apriVista({ tipo: 'sdo', paziente })}>
+              <span className="rs-nome">🏷 SDO</span>
+              <span className="rs-valore">{riassuntoSdo(paziente.sdo)}</span>
+            </button>
+            <button type="button" className="riga-strumento stretta" onClick={() => apriVista({ tipo: 'impegnative', paziente })}>
+              <span className="rs-nome">📝 Impegnative</span>
+              {paziente.impegnative?.voci?.length > 0 && <span className="rs-valore">{paziente.impegnative.voci.length}</span>}
+            </button>
+            {paziente.consulenza_id && (
+              <button type="button" className="riga-strumento stretta" aria-label="Consulenza da cui è nato il ricovero" title="Consulenza"
+                onClick={() => apriVista({ tipo: 'consulenze', id: paziente.consulenza_id, daPaziente: true })}>
+                <span className="rs-nome">🩺</span>
+              </button>
+            )}
+          </div>
         )}
         <ul className="attivita">
           {radici.map((a) => (
@@ -975,6 +1204,7 @@ function Modale(props) {
     case 'pacchetto': return <FormPacchetto {...props} paziente={m.paziente} letto={m.letto} iniziale={m.pacchettoId} />
     case 'gestionePacchetti': return <GestionePacchetti {...props} />
     case 'cerca': return <Cerca {...props} />
+    case 'strumenti': return <Strumenti {...props} />
     case 'stato': return <FormStato {...props} a={m.a} paziente={m.paziente} />
     case 'admin': return <Amministrazione {...props} iniziale={m.iniziale} aggiornaConteggio={props.setRichiesteAttesa} />
     default: chiudi(); return null
@@ -1280,9 +1510,35 @@ function Impostazioni({ chiudi, session, profili, setProfili, reparti, mostraToa
     if (!error) setPw('')
   }
 
+  if (locale) {
+    return (
+      <Foglio titolo="Impostazioni" chiudi={chiudi}>
+        <div className="sezione">
+          <button className="btn primario" onClick={() => apri({ tipo: 'admin', iniziale: 'reparti' })}>🏥 Reparti e letti</button>
+        </div>
+        <div className="sezione">
+          <h3>Il tuo nome</h3>
+          <div className="riga-form">
+            <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Dr. Rossi" />
+            <button className="btn" onClick={salvaNome}>Salva</button>
+          </div>
+          <p className="grigio piccolo">Compare accanto alle attività fatte e nelle consegne.</p>
+        </div>
+        <div className="sezione">
+          <h3>Pacchetti di attività</h3>
+          <p className="grigio piccolo">Elenchi di attività predefinite da aggiungere con un tocco (📋 sulla scheda del paziente).</p>
+          <button className="btn" onClick={() => apri({ tipo: 'gestionePacchetti' })}>Gestisci pacchetti</button>
+        </div>
+        <DatiLocali mostraToast={mostraToast} />
+        <CollegaServer />
+        <Crediti />
+      </Foglio>
+    )
+  }
+
   return (
     <Foglio titolo="Impostazioni" chiudi={chiudi}>
-      {io?.ruolo === 'admin' && (
+      {èAdmin(io) && (
         <div className="sezione">
           <button className="btn primario" onClick={() => apri({ tipo: 'admin' })}>
             👥 Amministrazione{richiesteAttesa > 0 ? ` · ${richiesteAttesa} ${richiesteAttesa === 1 ? 'richiesta' : 'richieste'}` : ''}
@@ -1295,7 +1551,7 @@ function Impostazioni({ chiudi, session, profili, setProfili, reparti, mostraToa
           <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Dr. Rossi" />
           <button className="btn" onClick={salvaNome}>Salva</button>
         </div>
-        <p className="grigio piccolo">{session.user.email}</p>
+        <p className="grigio piccolo">{session.user.email}{io?.ruolo === 'super' ? ' · super amministratore' : io?.ruolo === 'admin' ? ' · amministratore' : ''}</p>
       </div>
 
       <div className="sezione">
@@ -1353,8 +1609,104 @@ function Impostazioni({ chiudi, session, profili, setProfili, reparti, mostraToa
       <div className="sezione">
         <button className="btn pericolo" onClick={async () => { await push.disattiva().catch(() => {}); supabase.auth.signOut() }}>Esci</button>
       </div>
+      <div className="sezione">
+        <h3>Server</h3>
+        <p className="grigio piccolo">Collegato a <code>{serverSalvato()?.url}</code>. I dati sono condivisi con i colleghi che usano lo stesso server.</p>
+        <button className="btn" onClick={async () => {
+          if (!confirm('Scollegare il server e usare l\'app solo su questo dispositivo? I dati sul server restano dove sono.')) return
+          await push.disattiva().catch(() => {})
+          await supabase.auth.signOut().catch(() => {})
+          scollega()
+        }}>Scollega e usa senza server</button>
+      </div>
       <Crediti />
     </Foglio>
+  )
+}
+
+// ---------------------------------------------------------------- MODALITÀ LOCALE: backup e collegamento a un server
+function DatiLocali({ mostraToast }) {
+  const file = useRef()
+  const [incollato, setIncollato] = useState('')
+  const r = riepilogoDati()
+  const nomeFile = () => `neuro-reparto-backup-${T.oggiLocale()}.json`
+  async function esporta() {
+    try {
+      if ((await salvaFile(nomeFile(), esportaBackup())) === 'ok') mostraToast('Backup salvato')
+    } catch (e) { mostraToast(e.message || String(e), null, 'errore') }
+  }
+  async function condividi() {
+    try { await condividiFile(nomeFile(), esportaBackup()) }
+    catch (e) { mostraToast(e.message || String(e), null, 'errore') }
+  }
+  function ripristina(testo) {
+    if (!confirm('Ripristinare questo backup? I dati ora presenti su questo dispositivo verranno SOSTITUITI.')) return
+    try {
+      const esito = importaBackup(testo)
+      alert(`Backup ripristinato: ${esito.reparti} reparti, ${esito.pazienti} pazienti ricoverati.`)
+      location.reload()
+    } catch (err) { mostraToast(err.message || String(err), null, 'errore') }
+  }
+  async function importa(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (f) ripristina(await f.text())
+  }
+  // alternativa senza file (nell'app Android scaricare e scegliere file non è possibile)
+  async function copia() {
+    try { await navigator.clipboard.writeText(esportaBackup()); mostraToast('Backup copiato: incollalo in una nota o in un messaggio a te stesso') }
+    catch { mostraToast('Copia non riuscita su questo dispositivo', null, 'errore') }
+  }
+  return (
+    <div className="sezione">
+      <h3>Dati su questo dispositivo</h3>
+      <p className="info">L'app funziona <b>senza server</b> e senza rete: reparti, pazienti e attività sono salvati solo nel browser di questo dispositivo, non protetti da password. Scrivi il minimo indispensabile (es. iniziali) e tieni il dispositivo bloccato.</p>
+      {r && <p className="grigio piccolo">{r.reparti} reparti · {r.pazienti} pazienti ricoverati · {r.attivita} attività da fare</p>}
+      <div className="bottoni">
+        <button className="btn" onClick={esporta}>⬇ Salva backup</button>
+        <button className="btn" onClick={() => file.current.click()}>⬆ Ripristina backup</button>
+      </div>
+      {puoCondividere && (
+        <>
+          <button className="btn largo" onClick={condividi}>📤 Condividi backup…</button>
+          <p className="grigio piccolo">Invia il file a un'altra app o a un altro telefono (Quick Share, Bluetooth, messaggi). Contiene i dati dei pazienti: mandalo solo a chi deve riceverlo.</p>
+        </>
+      )}
+      <input ref={file} type="file" hidden onChange={importa} />
+      <details className="dettagli-tecnici sinistra">
+        <summary>Senza file: copia e incolla il backup</summary>
+        <p>Alternativa di riserva, se il salvataggio su file non dovesse funzionare.</p>
+        <button className="btn" onClick={copia}>Copia il backup come testo</button>
+        <textarea rows={3} value={incollato} onChange={(e) => setIncollato(e.target.value)} placeholder="Incolla qui il testo di un backup…" />
+        <button className="btn" disabled={!incollato.trim()} onClick={() => ripristina(incollato)}>Ripristina dal testo incollato</button>
+      </details>
+      <p className="grigio piccolo">Cancellando i dati del browser (o disinstallando l'app) i dati vanno persi: salva un backup ogni tanto. Il backup serve anche per passare a un altro dispositivo.</p>
+    </div>
+  )
+}
+
+function CollegaServer() {
+  const [v, setV] = useState({ url: '', key: '' })
+  const [msg, setMsg] = useState('')
+  function invia(e) {
+    e.preventDefault()
+    try { collega(v.url, v.key) } catch (err) { setMsg(err.message || String(err)) }
+  }
+  return (
+    <details className="sezione dettagli-tecnici sinistra">
+      <summary>Collega a un server (uso condiviso con i colleghi)</summary>
+      <p className="grigio piccolo">Facoltativo. Con un progetto Supabase già preparato per Neuro Reparto l'app diventa condivisa: login personale, aggiornamento in tempo reale e notifiche. I dati di questo dispositivo <b>non</b> vengono caricati sul server: restano qui e li ritrovi scollegando il server.</p>
+      <form className="form" onSubmit={invia}>
+        <label>Indirizzo del progetto
+          <input value={v.url} onChange={(e) => setV({ ...v, url: e.target.value })} placeholder="https://xxxxxxxx.supabase.co" required autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </label>
+        <label>Chiave pubblica (publishable / anon)
+          <input value={v.key} onChange={(e) => setV({ ...v, key: e.target.value })} placeholder="sb_publishable_… oppure eyJ…" required autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </label>
+        {msg && <p className="avviso">{msg}</p>}
+        <button className="btn primario">Collega</button>
+      </form>
+    </details>
   )
 }
 
@@ -1382,9 +1734,17 @@ function BoxConsegna({ paziente: p, compatto, onClick, profili = {} }) {
   )
 }
 
-function Guardia({ reparti, letti, pazienti, attivita, profili, az, apri, caricato, mostraFatte, setMostraFatte }) {
+function Guardia({ reparti, letti, pazienti, attivita, profili, az, apri, apriVista, caricato, mostraFatte, setMostraFatte }) {
   const [filtroRep, setFiltroRep] = useState(() => store.get('guardiaRep') || 'tutti')
   const [tutti, setTutti] = useState(false)
+
+  // quante consulenze sono ancora in corso (esistono solo nell'archivio locale)
+  const [consulenzeAperte, setConsulenzeAperte] = useState(0)
+  useEffect(() => {
+    if (!locale) return
+    supabase.from('consulenze').select('id', { count: 'exact', head: true }).eq('chiusa', false)
+      .then(({ count }) => setConsulenzeAperte(count || 0))
+  }, [])
 
   const ordRep = useMemo(() => Object.fromEntries(reparti.map((r) => [r.id, r.ordine])), [reparti])
   const nomeRep = useMemo(() => Object.fromEntries(reparti.map((r) => [r.id, r.nome])), [reparti])
@@ -1408,6 +1768,13 @@ function Guardia({ reparti, letti, pazienti, attivita, profili, az, apri, carica
 
   return (
     <>
+      {locale && (
+        <button type="button" className="riga-strumento consulenze-guardia" onClick={() => apriVista({ tipo: 'consulenze' })}>
+          <span className="rs-nome">🩺 Consulenze</span>
+          <span className="rs-valore">{consulenzeAperte > 0 ? `${consulenzeAperte} in corso` : 'Prendi appunti e componi il testo'}</span>
+          <span className="freccia">›</span>
+        </button>
+      )}
       <div className="barra-guardia">
         <span><b>{lista.length}</b> {tutti ? 'pazienti' : 'in consegna'}</span>
         {critici > 0 && <span className="rosso"><b>{critici}</b> {critici === 1 ? 'critico' : 'critici'}</span>}

@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { supabase, locale } from './supabase'
 
 export const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -7,6 +7,7 @@ export const isStandalone = window.matchMedia('(display-mode: standalone)').matc
 
 /** il browser sa ricevere notifiche push? */
 export function supportato() {
+  if (locale) return false // senza server non c'è chi invia le notifiche
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 }
 
@@ -27,17 +28,22 @@ function b64ToUint8(b64) {
 }
 const uint8ToB64 = (u) => btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
-const BASE = import.meta.env.BASE_URL
+const BASE = './'
+// il service worker di questa app (stessa cartella della pagina)
+const AMBITO = new URL('./', location.href).href
+async function miaRegistrazione() {
+  const tutte = await navigator.serviceWorker.getRegistrations()
+  return tutte.find((r) => r.scope === AMBITO)
+}
 const isAndroid = /android/i.test(navigator.userAgent)
 
 /** service worker dell'app: lo registro se serve e aspetto che sia attivo (al massimo 10 secondi) */
 async function registrazione() {
-  let reg = await navigator.serviceWorker.getRegistration(BASE)
+  let reg = await miaRegistrazione()
   if (!reg) reg = await navigator.serviceWorker.register(`${BASE}sw.js`, { scope: BASE })
-  const pronto = await Promise.race([
-    navigator.serviceWorker.ready,
-    new Promise((r) => setTimeout(() => r(null), 10000)),
-  ])
+  const attesa = Date.now() + 10000
+  while (!reg.active && Date.now() < attesa) await new Promise((r) => setTimeout(r, 200))
+  const pronto = reg.active ? reg : null
   if (!pronto) throw new Error('Il servizio notifiche dell\'app non si è avviato. Chiudi completamente l\'app (anche dalle app recenti) e riaprila, poi riprova.')
   return pronto
 }
@@ -53,7 +59,7 @@ export function comeSbloccare() {
 
 export async function statoAttuale() {
   if (!supportato()) return { attive: false }
-  const reg = await navigator.serviceWorker.getRegistration(BASE)
+  const reg = await miaRegistrazione()
   if (!reg) return { attive: false }
   const sub = await reg.pushManager.getSubscription()
   if (!sub) return { attive: false }
@@ -104,7 +110,7 @@ export async function attiva(reparti, passo = () => {}) {
 
 export async function disattiva() {
   if (!supportato()) return
-  const reg = await navigator.serviceWorker.getRegistration(BASE)
+  const reg = await miaRegistrazione()
   const sub = await reg?.pushManager.getSubscription()
   if (sub) {
     await supabase.from('notifiche_iscrizioni').delete().eq('endpoint', sub.endpoint)

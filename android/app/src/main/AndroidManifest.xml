@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Serve alla WebView per le poche risorse esterne (es. Google Fonts di
+         uno schema) e per aprire nel browser i link esterni e i PDF. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- allowBackup="false": i dati dell'app (compresi quelli della sezione
+         Reparto, che possono riguardare pazienti) NON vengono copiati sul
+         backup di Google né trasferiti da soli a un telefono nuovo. Per
+         spostarli si usano i backup manuali delle singole pagine. -->
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.NeuroReparto">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Presta ad altre app, tramite "Condividi", il solo file di backup
+             appena creato (cartella indicata in res/xml/file_paths.xml). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

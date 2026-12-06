@@ -1,11 +1,12 @@
-# Costruisce l'app e la pubblica su GitHub Pages a ogni modifica del ramo "main".
-# Indirizzo: https://<organizzazione>.github.io/<nome-repository>/
+# Costruisce la versione web di Neuro Reparto e la pubblica su GitHub Pages a ogni
+# modifica del ramo "main". Indirizzo: https://<utente>.github.io/<nome-repository>/
 #
-# Chiavi da inserire in: Settings -> Secrets and variables -> Actions -> New repository secret
-#   VITE_SUPABASE_URL      Project URL di Supabase
-#   VITE_SUPABASE_ANON_KEY chiave anon / publishable di Supabase (MAI quella secret)
-#   VITE_VAPID_PUBLIC_KEY  (facoltativa) chiave pubblica per le notifiche
+# Non servono chiavi: l'app parte in modalità locale (dati sul dispositivo) e il
+# collegamento a un server si imposta dall'app, in Impostazioni.
 # Una volta sola: Settings -> Pages -> Source: "GitHub Actions"
+#
+# Gli strumenti Codici SDO e Impegnative, i loro dati e il prontuario vengono presi
+# dal repository "Neurologia per schemi" (vedi scripts/prendi-strumenti.mjs).
 name: Pubblica l'app
 
 on:
@@ -26,21 +27,13 @@ jobs:
   costruisci:
     runs-on: ubuntu-latest
     steps:
-      - name: Controllo chiavi
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: |
-          mancanti=""
-          for k in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
-            [ -n "${!k}" ] || mancanti="$mancanti $k"
-          done
-          if [ -n "$mancanti" ]; then
-            echo "::error::Mancano queste chiavi nei Secrets del repository:$mancanti"
-            exit 1
-          fi
+      - uses: actions/checkout@v5
 
-      - uses: actions/checkout@v4
+      - name: Prendi "Neurologia per schemi" (strumenti, dati, prontuario)
+        uses: actions/checkout@v5
+        with:
+          repository: fedele93/Neurologia-per-schemi
+          path: neurologia-per-schemi
 
       - uses: actions/setup-node@v4
         with:
@@ -52,10 +45,7 @@ jobs:
 
       - name: Costruisci l'app
         env:
-          BASE_PATH: /${{ github.event.repository.name }}/
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
+          NEUROLOGIA_PER_SCHEMI: ${{ github.workspace }}/neurologia-per-schemi
         run: npm run build
 
       - uses: actions/configure-pages@v5

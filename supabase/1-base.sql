@@ -1,7 +1,17 @@
 -- =====================================================================
---  Neuro Reparto - schema database Supabase
+--  Neuro Reparto - PASSO 1: schema di base (è lo schema originale di MoNeuro)
 --  Incollare tutto in: Supabase -> SQL Editor -> New query -> Run
+--  Poi eseguire 2-ospedali-rubrica.sql.
 -- =====================================================================
+
+-- SICUREZZA: questo script va eseguito solo su un database che NON ha ancora il passo 2.
+-- Rieseguirlo dopo rimetterebbe le regole di accesso di quando c'era un solo ospedale,
+-- cioè toglierebbe la separazione tra ospedali. Se serve aggiornare, si riesegue solo il passo 2.
+do $$ begin
+  if to_regclass('public.ospedali') is not null then
+    raise exception 'Questo database ha già il passo 2 (ospedali): NON rieseguire 1-base.sql. Per aggiornare esegui solo 2-ospedali-rubrica.sql.';
+  end if;
+end $$;
 
 -- ---------- PROFILI (nome visualizzato dei medici) ----------
 create table if not exists public.profili (

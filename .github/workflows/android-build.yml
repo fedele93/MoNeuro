@@ -1,0 +1,85 @@
+# Build di prova dell'app Android (APK di debug).
+#
+# Parte a ogni modifica del codice su un qualsiasi ramo, oppure a mano dalla scheda
+# "Actions" ("Run workflow"). Serve a verificare che tutto si costruisca: prima la
+# web app (con gli strumenti presi da "Neurologia per schemi"), poi l'APK.
+# L'APK prodotto si scarica dagli "Artifacts" dell'esecuzione, ma è firmato con una
+# chiave usa-e-getta: NON si può installare come aggiornamento di una release.
+# Per gli APK da distribuire si usa android-release.yml (tag v*).
+name: Android - build di prova
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'public/**'
+      - 'scripts/**'
+      - 'index.html'
+      - 'package*.json'
+      - 'vite.config.js'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # servono i tag per calcolare la versione
+
+      - name: Prendi "Neurologia per schemi" (strumenti, dati, prontuario)
+        uses: actions/checkout@v5
+        with:
+          repository: fedele93/Neurologia-per-schemi
+          ref: ccr-5a044feb-3ll6fl   # PROVVISORIO: finché la modifica non è su main di Neurologia per schemi
+          path: neurologia-per-schemi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Costruisci la web app
+        env:
+          NEUROLOGIA_PER_SCHEMI: ${{ github.workspace }}/neurologia-per-schemi
+        run: npm ci && npm run build
+
+      - name: JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Gradle (cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Versione dal tag piu' recente
+        id: version
+        working-directory: android
+        run: ./version-from-tag.sh >> "$GITHUB_OUTPUT"
+
+      - name: Compila APK di debug
+        working-directory: android
+        run: >
+          ./gradlew --no-daemon assembleDebug
+          -PappVersionName="${{ steps.version.outputs.VERSION_NAME }}-dev"
+          -PappVersionCode="${{ steps.version.outputs.VERSION_CODE }}"
+
+      - name: Carica APK come artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: neuro-reparto-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
