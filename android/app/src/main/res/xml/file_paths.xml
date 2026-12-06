@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cartelle che l'app può prestare ad altre app tramite "Condividi" (vedi FileBridge).
+     Solo la sottocartella "condivisi" della cache: contiene il file in corso di
+     condivisione e viene svuotata a ogni nuova condivisione. -->
+<paths>
+    <cache-path name="condivisi" path="condivisi/" />
+</paths>

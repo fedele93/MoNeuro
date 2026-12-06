@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stesso blu dell'app (theme-color di index.html) e dell'icona. -->
+    <color name="brand">#1F5FA8</color>
+    <color name="ic_launcher_background">#1F5FA8</color>
+</resources>

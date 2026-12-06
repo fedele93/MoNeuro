@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Neuro Reparto</string>
+    <string name="no_app_for_link">Nessuna app disponibile per aprire questo link</string>
+
+    <!-- Avviso di nuova versione (UpdateChecker) -->
+    <string name="update_title">Nuova versione disponibile</string>
+    <string name="update_message">È uscita la versione %1$s dell\'app (hai la %2$s).\n\nTocca Scarica per aprire l\'APK nel browser: a download finito Android proporrà l\'installazione.</string>
+    <string name="update_notes_heading">Novità:</string>
+    <string name="update_download">Scarica</string>
+    <string name="update_later">Più tardi</string>
+    <string name="update_ignore">Ignora questa versione</string>
+
+    <!-- Novità dopo un aggiornamento (WhatsNew) -->
+    <string name="whats_new_title">Novità della versione %1$s</string>
+    <string name="whats_new_ok">Ho capito</string>
+</resources>
