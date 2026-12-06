@@ -19,13 +19,38 @@ oppure come **web app** installabile dal browser.
 
 | Area | In breve |
 |---|---|
-| **Reparto** | Reparti e letti configurabili; per ogni paziente appunti, attività e sotto-attività da spuntare, urgenze, scadenze e ripetizioni, stato degli esami (da richiedere / prenotare / eseguire / scaricare), pacchetti di attività, trasferimento e dimissione |
+| **Reparto** | Reparti e letti configurabili; per ogni paziente età, diagnosi, appunti e un elenco di **voci con una storia** (vedi sotto), urgenze, scadenze e ripetizioni, stato degli esami, pacchetti di attività, dimissione prevista, diario, riepilogo del ricovero, trasferimento e dimissione |
 | **🌙 Guardia** | I pazienti con una consegna, ordinati per gravità, con stato rianimatorio, allergie e valutazioni da fare; stampa |
 | **🩺 Consulenze** | Appunti di consulenza con promemoria per tipo di caso e frasi rapide; il testo si compone da solo. Collegamenti al prontuario, scelta della prestazione per il controllo, ricovero in un letto |
 | **🏷 Codici SDO** | ICD-9-CM (edizione italiana 2007) con scenari e controlli di appropriatezza; ricerca anche in ICD-10; cartella per paziente con entrambi i codici e proposte dalle attività svolte |
 | **📝 Impegnative** | Dicitura e codici del catalogo regionale Puglia, percorsi, lista per paziente con quesito diagnostico |
 | **☎ Rubrica** | Numeri utili dell'ospedale, da chiamare con un tocco |
 | **💊 Prontuario** | Terapie per indicazione clinica (pagina protetta da password) |
+
+## Voci con una storia
+
+L'elenco di un paziente non è solo una lista di cose da fare: è anche la
+storia del ricovero.
+
+- Ogni voce ha un **tipo** (esame, consulenza, terapia, pratica, promemoria),
+  una **data**, un **esito** e una **nota**. Tipo e data si riconoscono da ciò
+  che si scrive: "EEG 20/11" diventa un esame con data 20/11; "Ig vena dal
+  19/11 al 23/11" una terapia con inizio e fine.
+- **Spuntare non nasconde**: la voce passa sotto *Fatto*, in ordine di data,
+  con il suo esito. Spuntando un esame o una consulenza l'app chiede subito
+  com'è andata (si può rimandare: resta il pulsante "+ esito").
+- Per il paziente: **dimissione prevista** (data, destinazione, stato della
+  pratica), **diario** (note di decorso datate) e **riepilogo del ricovero**
+  (🧾), un testo con diagnosi, decorso, esami e consulenze con data ed esito,
+  terapie e ciò che resta in sospeso, da copiare.
+- **Riordina le voci** (✨): per le voci scritte "alla vecchia maniera", con
+  la data nel testo e il risultato in una sotto-voce, l'app propone come
+  sistemarle e si conferma voce per voce. Compare da sola quando serve.
+
+La logica (riconoscimento di tipo e data, riepilogo, proposte di riordino) è
+in `src/voci.js`; le finestre in `src/Ricovero.jsx`. In modalità online
+servono le colonne aggiunte da `supabase/3-voci-con-storia.sql`: finché non
+ci sono, l'app online si comporta come prima.
 
 ## Due modalità
 
@@ -104,6 +129,7 @@ propri dati: lì ⚙︎ Impostazioni → *Salva backup* (o *Condividi backup*), 
 ```
 src/App.jsx                   interfaccia del reparto e della guardia
 src/Amministrazione.jsx       utenti, reparti, ospedali (modalità online)
+src/voci.js, src/Ricovero.jsx voci con tipo, data ed esito; dimissione, diario, riepilogo, riordino
 src/consulenze/               consulenze di guardia (modelli.js: testi da correggere a mano)
 src/rubrica/                  rubrica dell'ospedale
 src/locale.js                 archivio sul dispositivo (imita le chiamate al server)
