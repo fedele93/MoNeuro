@@ -12,6 +12,8 @@ import Foglio from './Foglio'
 import Amministrazione, { èAdmin, èSuper } from './Amministrazione'
 import { INDAGINI, èIndagine } from './indagini'
 import * as T from './tempi'
+import * as V from './voci.js'
+import { FormEsito, FormDimissione, FormDiario, Riepilogo, Riordina, CampoData, daRiordinare } from './Ricovero'
 
 // ---------------------------------------------------------------- utilità
 // il sito di studio da cui questa app prende Codici SDO, Impegnative e prontuario
@@ -402,6 +404,17 @@ function Principale({ session }) {
     return () => navigator.serviceWorker.removeEventListener('message', h)
   }, [])
 
+  // Voci "con una storia" (tipo, data, esito, nota; età, diagnosi, dimissione, diario del paziente):
+  // in locale ci sono sempre; online solo se il database ha le colonne (supabase/3-voci-con-storia.sql).
+  const [esteso, setEsteso] = useState(locale)
+  useEffect(() => {
+    if (locale) return
+    Promise.all([
+      supabase.from('attivita').select('tipo, data, data_fine, esito, nota').limit(1),
+      supabase.from('pazienti').select('eta, diagnosi, dim_data, diario').limit(1),
+    ]).then(([a, p]) => setEsteso(!a.error && !p.error))
+  }, [])
+
   // --- caricamento reparto
   const carica = useCallback(async () => {
     if (!repId) return
@@ -410,7 +423,9 @@ function Principale({ session }) {
     const g = repId === GUARDIA // vista guardia: tutti i reparti, solo valutazioni di guardia
     let qa = supabase.from('attivita').select('*')
     qa = g ? qa.eq('guardia', true) : qa.eq('reparto_id', repId)
-    qa = mostraFatte ? qa.or(`fatta.eq.false,fatta_il.gte."${da}"`) : qa.eq('fatta', false)
+    // con le voci "con una storia" le fatte restano sempre visibili: le carico tutte
+    // (dopo, tengo solo quelle dei pazienti ancora ricoverati)
+    if (!(esteso && !g)) qa = mostraFatte ? qa.or(`fatta.eq.false,fatta_il.gte."${da}"`) : qa.eq('fatta', false)
     let ql = supabase.from('letti').select('*')
     let qp = supabase.from('pazienti').select('*').eq('dimesso', false)
     if (!g) { ql = ql.eq('reparto_id', repId); qp = qp.eq('reparto_id', repId) }
@@ -423,7 +438,7 @@ function Principale({ session }) {
     setAttivita(a.data)
     setCaricato(true)
     if (a.data.some((x) => x.creata_da && !(x.creata_da in profiliRef.current))) caricaProfili()
-  }, [repId, mostraFatte, errore, caricaProfili])
+  }, [repId, mostraFatte, esteso, errore, caricaProfili])
   const caricaRef = useRef(carica)
   caricaRef.current = carica
 
@@ -491,6 +506,10 @@ function Principale({ session }) {
       }
       // le indagini dell'elenco partono da "Da richiedere"; le altre attività (es. "Rivalutare PA") restano senza stato
       if (extra.esame && !parentId && !extra.guardia) Object.assign(row, { stato: 'da_richiedere', stato_il: row.creata_il, stato_da: uid })
+      // voce "con una storia": tipo e data (riconosciuti dal testo o indicati), esito e nota vuoti
+      if (esteso) Object.assign(row, {
+        tipo: parentId ? null : (extra.tipo || 'promemoria'), data: extra.data || null, data_fine: extra.data_fine || null, esito: '', nota: '',
+      })
       setAttivita((xs) => upsert(xs, row))
       esegui(supabase.from('attivita').insert(row))
     },
@@ -509,9 +528,10 @@ function Principale({ session }) {
           ripeti_ore: v.ripeti_ore || null, ripeti_orari: v.ripeti_orari || null,
           scadenza: T.primaScadenza(v)?.toISOString() ?? null,
         }
-        const padre = { ...base(), ...tempi, id: uuid(), parent_id: null, testo: v.t }
+        const storia = esteso ? { tipo: V.tipoDaTesto(v.t) || 'promemoria', data: null, data_fine: null, esito: '', nota: '' } : {}
+        const padre = { ...base(), ...tempi, ...storia, id: uuid(), parent_id: null, testo: v.t }
         rows.push(padre)
-        for (const f of v.f || []) rows.push({ ...base(), id: uuid(), parent_id: padre.id, testo: f })
+        for (const f of v.f || []) rows.push({ ...base(), ...(esteso ? { tipo: null, data: null, data_fine: null, esito: '', nota: '' } : {}), id: uuid(), parent_id: padre.id, testo: f })
       }
       if (!rows.length) return
       setAttivita((xs) => rows.reduce(upsert, xs))
@@ -534,6 +554,16 @@ function Principale({ session }) {
       if (!val) return
       // attività ripetuta: creo subito la prossima (con le sue sotto-attività)
       const quando = T.ripetuta(a) ? T.prossimaScadenza(a) : null
+      if (esteso && !a.parent_id && !quando) {
+        // la voce resta visibile come "fatta": le do la data di oggi (per una terapia è la fine) e tolgo lo stato in attesa
+        const oggi = T.oggiLocale()
+        const storia = { stato: null }
+        if (a.tipo === 'terapia') { if (!a.data_fine) storia.data_fine = oggi } else if (!a.data) storia.data = oggi
+        const fatta = { ...a, fatta: true, fatta_da: uid, fatta_il: new Date().toISOString(), ...storia }
+        az.modificaAttivita(fatta, storia)
+        // esame o consulenza senza esito: chiedo subito com'è andata (si può rimandare)
+        if (V.haEsito(a) && !a.esito?.trim()) return setModale({ tipo: 'esito', a: fatta })
+      }
       if (!quando) return mostraToast(`✓ ${a.testo}`, () => az.impostaFatta(ids, false))
       const ora = new Date().toISOString()
       const copia = (x, extra) => ({
@@ -561,9 +591,9 @@ function Principale({ session }) {
       setAttivita((xs) => xs.filter((x) => x.id !== a.id && x.parent_id !== a.id))
       esegui(supabase.from('attivita').delete().eq('id', a.id))
     },
-    async ricovera(letto, nome, note, dataRicovero) {
+    async ricovera(letto, nome, note, dataRicovero, altro = {}) {
       const row = {
-        id: uuid(), letto_id: letto.id, reparto_id: letto.reparto_id, nome, note,
+        id: uuid(), letto_id: letto.id, reparto_id: letto.reparto_id, nome, note, ...(esteso ? altro : {}),
         dimesso: false, creato_il: new Date().toISOString(), data_ricovero: dataRicovero || T.oggiLocale(),
       }
       setPazienti((xs) => upsert(xs, row))
@@ -607,6 +637,7 @@ function Principale({ session }) {
       esegui(supabase.from('attivita').update(patch).eq('id', a.id))
     },
     io: uid,
+    esteso,
     schedaAperta: (pid) => schedeAperte.has(pid),
     // una sola scheda aperta alla volta: aprendone una si chiudono le altre
     alternaScheda(pid, val) {
@@ -620,7 +651,7 @@ function Principale({ session }) {
         return n
       })
     },
-  }), [uid, esegui, mostraToast, letti, repId, sottoAperte, schedeAperte])
+  }), [uid, esegui, mostraToast, letti, repId, sottoAperte, schedeAperte, esteso])
 
   // --- dati derivati
   // solo le attività dei pazienti ancora ricoverati (quelle dei dimessi restano come storico)
@@ -629,12 +660,12 @@ function Principale({ session }) {
     [pazienti, repId],
   )
   const visibili = useMemo(() => {
-    let xs = attivita.filter((a) => a.reparto_id === repId && ricoverati.has(a.paziente_id) && (mostraFatte || !a.fatta))
+    let xs = attivita.filter((a) => a.reparto_id === repId && ricoverati.has(a.paziente_id) && (mostraFatte || esteso || !a.fatta))
     if (filtroStato) xs = xs.filter((a) => !a.fatta && a.stato === filtroStato)
     if (!soloMie) return xs
     const mie = new Set(xs.filter((a) => a.assegnata_a === uid).map((a) => a.id))
     return xs.filter((a) => mie.has(a.id) || mie.has(a.parent_id))
-  }, [attivita, repId, mostraFatte, soloMie, filtroStato, uid, ricoverati])
+  }, [attivita, repId, mostraFatte, esteso, soloMie, filtroStato, uid, ricoverati])
   const attPerPaz = useMemo(() => {
     const m = {}
     for (const a of visibili) (m[a.paziente_id] ??= []).push(a)
@@ -800,7 +831,7 @@ function Principale({ session }) {
           <button className={`mini ${soloConAttivita ? 'attivo' : ''}`} onClick={() => {
             setSoloConAttivita((v) => { store.set('soloConAttivita', v ? '0' : '1'); return !v })
           }}>Con attività</button>
-          <button className={`mini ${mostraFatte ? 'attivo' : ''}`} onClick={() => setMostraFatte((v) => !v)}>Fatte</button>
+          {!esteso && <button className={`mini ${mostraFatte ? 'attivo' : ''}`} onClick={() => setMostraFatte((v) => !v)}>Fatte</button>}
         </div>}
       </header>
 
@@ -989,6 +1020,8 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
   const [menuIndagini, setMenuIndagini] = useState(false)
   const [urgente, setUrgente] = useState(false)
   const [perGuardia, setPerGuardia] = useState(false)
+  const [soloTipo, setSoloTipo] = useState('')             // filtro per tipo di voce ('' = tutto)
+  const [storiaAperta, setStoriaAperta] = useState(() => store.get('storiaAperta') !== '0')
   const rif = useRef()
   useEffect(() => {
     if (evidenziato) rif.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -1017,7 +1050,11 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
     e.preventDefault()
     const t = testo.trim()
     if (!t) return
-    az.aggiungiAttivita(paziente, t, urgente, null, { guardia: perGuardia, esame: !perGuardia && èIndagine(t) })
+    // "EEG 20.11" → voce "EEG" di tipo esame con data 20/11: tipo e data si riconoscono da ciò che è scritto
+    const v = az.esteso && !perGuardia ? V.daTestoNuovo(t) : { testo: t }
+    az.aggiungiAttivita(paziente, v.testo, urgente, null, {
+      guardia: perGuardia, esame: !perGuardia && èIndagine(v.testo) && !v.data, tipo: v.tipo, data: v.data, data_fine: v.data_fine,
+    })
     setTesto('')
     setUrgente(false)
     setPerGuardia(false)
@@ -1025,6 +1062,13 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
   }
 
   const aperta = forzaAperta || az.schedaAperta(paziente.id)
+  // voci "con una storia": in alto quelle da fare, sotto quelle fatte (dalla più recente), che restano visibili
+  const delTipo = (a) => !soloTipo || V.tipoDi(a).v === soloTipo
+  const daFare = az.esteso ? radici.filter((a) => !a.fatta && delTipo(a)) : radici
+  const storia = az.esteso ? radici.filter((a) => a.fatta && delTipo(a)).sort(V.ordStoria) : []
+  const tipiPresenti = az.esteso ? V.TIPI.filter((t) => radici.some((a) => V.tipoDi(a).v === t.v)) : []
+  const nRiordino = az.esteso && aperta ? daRiordinare(paziente, attivita) : 0
+  const giorniDim = V.giorniAllaDimissione(paziente)
   // aprendo la scheda si aprono anche le sotto-attività (poi si chiudono una a una con la freccia)
   function alternaScheda() {
     if (!aperta) radici.filter((r) => figliDi(r.id).length > 0).forEach((r) => az.alterna(r.id, true))
@@ -1036,7 +1080,9 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
       <div className="intest" role="button" aria-expanded={aperta} onClick={alternaScheda}>
         <button type="button" className="num num-btn" aria-label="Modifica paziente, trasferisci o dimetti"
           onClick={(e) => { e.stopPropagation(); apri({ tipo: 'paziente', paziente, letto }) }}>{letto.nome}</button>
-        <span className="nome">{paziente.nome}</span>
+        {/* a scheda chiusa l'età sta accanto al nome; a scheda aperta scende nella riga della diagnosi, dove c'è posto */}
+        <span className="nome">{paziente.nome}{!aperta && V.etaTesto(paziente) && <span className="eta"> · {V.etaTesto(paziente)}</span>}</span>
+        {giorniDim !== null && giorniDim <= 1 && <span className="tag-dim" title="Dimissione prevista">🏠 {giorniDim === 0 ? 'oggi' : giorniDim === 1 ? 'domani' : V.dataBreve(paziente.dim_data)}</span>}
         {aperta && paziente.data_ricovero && <span className="giorno" title="Giornata di ricovero">G{T.giornoRicovero(paziente.data_ricovero)}</span>}
         {aperte > 0 && <span className="badge">{aperte}</span>}
         <span className="freccia-scheda" aria-hidden="true">{aperta ? '▾' : '▸'}</span>
@@ -1054,8 +1100,29 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
         {haConsegna(paziente) && (
           <BoxConsegna paziente={paziente} compatto onClick={() => apri({ tipo: 'consegna', paziente, letto })} />
         )}
+        {(paziente.diagnosi?.trim() || V.etaTesto(paziente)) && (
+          <p className="diagnosi" onClick={() => apri({ tipo: 'paziente', paziente, letto })}>
+            {V.etaTesto(paziente) && <span className="eta">{V.etaTesto(paziente)}{paziente.diagnosi?.trim() ? ' · ' : ''}</span>}{paziente.diagnosi}
+          </p>
+        )}
         {paziente.note && (
           <p className="note" onClick={() => apri({ tipo: 'paziente', paziente, letto })}>{paziente.note}</p>
+        )}
+        {az.esteso && (
+          <div className="righe-ricovero">
+            <button type="button" className={`riga-strumento ${V.haDimissione(paziente) ? '' : 'vuota'}`} onClick={() => apri({ tipo: 'dimissione', paziente, letto })}>
+              <span className="rs-nome">🏠 Dimissione</span>
+              <span className="rs-valore">{V.haDimissione(paziente) ? V.etichettaDimissione(paziente) : 'da programmare'}</span>
+            </button>
+            <button type="button" className="riga-strumento stretta" onClick={() => apri({ tipo: 'diario', paziente })}>
+              <span className="rs-nome">📓 Diario</span>
+              {paziente.diario?.length > 0 && <span className="rs-valore">{paziente.diario.length}</span>}
+            </button>
+            <button type="button" className="riga-strumento stretta" aria-label="Riepilogo del ricovero" title="Riepilogo del ricovero"
+              onClick={() => apri({ tipo: 'riepilogo', paziente })}>
+              <span className="rs-nome">🧾</span>
+            </button>
+          </div>
         )}
         {/* codici della scheda di dimissione: esistono solo nell'archivio locale */}
         {locale && (
@@ -1076,11 +1143,41 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
             )}
           </div>
         )}
+        {nRiordino > 0 && (
+          <button type="button" className="riga-strumento riordina" onClick={() => apri({ tipo: 'riordina', paziente })}>
+            <span className="rs-nome">✨ Riordina le voci</span>
+            <span className="rs-valore">{nRiordino} con data o risultato scritti nel testo</span>
+            <span className="freccia">›</span>
+          </button>
+        )}
+        {tipiPresenti.length > 1 && radici.length > 6 && (
+          <div className="filtro-tipi" role="group" aria-label="Mostra solo un tipo di voce">
+            <button type="button" className={`mini ${!soloTipo ? 'attivo' : ''}`} onClick={() => setSoloTipo('')}>Tutto</button>
+            {tipiPresenti.map((t) => (
+              <button type="button" key={t.v} className={`mini ${soloTipo === t.v ? 'attivo' : ''}`} onClick={() => setSoloTipo(soloTipo === t.v ? '' : t.v)}>{t.icona} {t.plurale}</button>
+            ))}
+          </div>
+        )}
         <ul className="attivita">
-          {radici.map((a) => (
+          {daFare.map((a) => (
             <Attivita key={a.id} a={a} figli={figliDi(a.id)} tutte={attivita} profili={profili} az={az} apri={apri} paziente={paziente} />
           ))}
         </ul>
+        {storia.length > 0 && (
+          <>
+            <button type="button" className="titolo-storia" aria-expanded={storiaAperta}
+              onClick={() => setStoriaAperta((v) => { store.set('storiaAperta', v ? '0' : '1'); return !v })}>
+              <span>{storiaAperta ? '▾' : '▸'} Fatto</span><span className="grigio">{storia.length}</span>
+            </button>
+            {storiaAperta && (
+              <ul className="attivita storia">
+                {storia.map((a) => (
+                  <Attivita key={a.id} a={a} figli={figliDi(a.id)} tutte={attivita} profili={profili} az={az} apri={apri} paziente={paziente} />
+                ))}
+              </ul>
+            )}
+          </>
+        )}
         {menuIndagini && !perGuardia && (
           <MenuIndagini filtro={testo} scegli={(v) => { setTesto(v); setMenuIndagini(false) }} />
         )}
@@ -1091,7 +1188,7 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
             onChange={(e) => { setTesto(e.target.value); setMenuIndagini(true) }}
             onFocus={() => setMenuIndagini(true)}
             onBlur={() => setTimeout(() => setMenuIndagini(false), 200)}
-            placeholder={perGuardia ? 'Valutazione per la guardia…' : 'Nuova attività…'}
+            placeholder={perGuardia ? 'Valutazione per la guardia…' : az.esteso ? 'Nuova voce…' : 'Nuova attività…'}
             enterKeyHint="done"
           />
           <button type="button" className={`luna ${perGuardia ? 'attivo' : ''}`} onClick={() => setPerGuardia((v) => !v)} aria-label="Per la guardia">🌙</button>
@@ -1127,9 +1224,12 @@ function MenuIndagini({ filtro, scegli }) {
 }
 
 function Attivita({ a, figli, tutte, profili, az, apri, paziente, sotto, nascondiLuna }) {
-  const meta = a.fatta
+  const storia = az.esteso && !sotto        // voce "con una storia": mostra tipo, data, esito e nota
+  const meta = storia ? '' : a.fatta
     ? `fatta da ${profili[a.fatta_da] ?? '—'} · ${quando(a.fatta_il)}`
     : `${profili[a.creata_da] ?? ''} · ${quando(a.creata_il)}`
+  const tipo = V.tipoDi(a)
+  const etData = storia ? V.etichettaData(a) : ''
   const sc = T.etichettaScadenza(a)
   const rip = T.testoRipeti(a)
   const mia = a.assegnata_a && a.assegnata_a === az.io
@@ -1159,13 +1259,22 @@ function Attivita({ a, figli, tutte, profili, az, apri, paziente, sotto, nascond
                 {statoDi(a.stato).icona} {statoDi(a.stato).nome}
               </button>
             )}
+            {storia && etData && <span className="tag-data">{etData}</span>}
+            {storia && a.tipo && a.tipo !== 'promemoria' && <span className="tipo-voce" title={tipo.nome}>{tipo.icona} </span>}
             {padre ? <span className="grigio">{padre.testo} › </span> : null}{a.testo}
+            {storia && a.esito?.trim() && <> — <b className="esito">{a.esito}</b></>}
           </span>
-          <small>
-            {a.assegnata_a && <b className="assegnata">→ {mia ? 'te' : profili[a.assegnata_a] ?? '—'} · </b>}
-            {meta}
-          </small>
+          {storia && a.nota?.trim() && <small className="nota-voce">📝 {a.nota}</small>}
+          {(a.assegnata_a || meta) && (
+            <small>
+              {a.assegnata_a && <b className="assegnata">→ {mia ? 'te' : profili[a.assegnata_a] ?? '—'}{meta ? ' · ' : ''}</b>}
+              {meta}
+            </small>
+          )}
         </div>
+        {storia && a.fatta && V.haEsito(a) && !a.esito?.trim() && (
+          <button className="mini piu-esito" onClick={() => apri({ tipo: 'esito', a, paziente })}>+ esito</button>
+        )}
         {figli.length > 0 && (
           <button className={`apri-figli ${aperta ? 'aperta' : ''} ${allarme ? 'allarme' : ''}`}
             aria-expanded={aperta} aria-label={aperta ? 'Chiudi sotto-attività' : 'Apri sotto-attività'}
@@ -1206,6 +1315,11 @@ function Modale(props) {
     case 'cerca': return <Cerca {...props} />
     case 'strumenti': return <Strumenti {...props} />
     case 'stato': return <FormStato {...props} a={m.a} paziente={m.paziente} />
+    case 'esito': return <FormEsito {...props} a={m.a} />
+    case 'dimissione': return <FormDimissione {...props} paziente={m.paziente} letto={m.letto} />
+    case 'diario': return <FormDiario {...props} paziente={m.paziente} />
+    case 'riepilogo': return <Riepilogo {...props} paziente={m.paziente} />
+    case 'riordina': return <Riordina {...props} paziente={m.paziente} />
     case 'admin': return <Amministrazione {...props} iniziale={m.iniziale} aggiornaConteggio={props.setRichiesteAttesa} />
     default: chiudi(); return null
   }
@@ -1215,6 +1329,8 @@ function FormPaziente({ chiudi, az, letto, paziente, reparti, repId, pacchetti =
   const [nome, setNome] = useState(paziente?.nome ?? '')
   const [pacchettoId, setPacchettoId] = useState('')
   const [note, setNote] = useState(paziente?.note ?? '')
+  const [eta, setEta] = useState(paziente?.eta ?? '')
+  const [diagnosi, setDiagnosi] = useState(paziente?.diagnosi ?? '')
   const [dataRic, setDataRic] = useState(paziente?.data_ricovero ?? T.oggiLocale())
   const [liberi, setLiberi] = useState(null)
   const [dest, setDest] = useState('')
@@ -1234,8 +1350,9 @@ function FormPaziente({ chiudi, az, letto, paziente, reparti, repId, pacchetti =
   async function salva(e) {
     e.preventDefault()
     if (!nome.trim()) return
-    if (paziente) { az.modificaPaziente(paziente, { nome: nome.trim(), note, data_ricovero: dataRic || T.oggiLocale() }); return chiudi() }
-    const nuovo = await az.ricovera(letto, nome.trim(), note, dataRic)
+    const altro = az.esteso ? { eta: String(eta).trim(), diagnosi: diagnosi.trim() } : {}
+    if (paziente) { az.modificaPaziente(paziente, { nome: nome.trim(), note, data_ricovero: dataRic || T.oggiLocale(), ...altro }); return chiudi() }
+    const nuovo = await az.ricovera(letto, nome.trim(), note, dataRic, altro)
     if (nuovo && pacchettoId) apri({ tipo: 'pacchetto', paziente: nuovo, letto, pacchettoId })
     else chiudi()
   }
@@ -1248,14 +1365,31 @@ function FormPaziente({ chiudi, az, letto, paziente, reparti, repId, pacchetti =
   return (
     <Foglio titolo={paziente ? `Letto ${letto.nome}` : `Ricovero · letto ${letto.nome}`} chiudi={chiudi}>
       <form onSubmit={salva} className="form">
-        <label>Paziente
-          <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Cognome Nome" autoFocus={!paziente} required />
-        </label>
+        {az.esteso ? (
+          <div className="riga-campi">
+            <label className="cresce">Paziente
+              <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Sigla o cognome" autoFocus={!paziente} required />
+            </label>
+            <label className="stretto">Età
+              <input value={eta} onChange={(e) => setEta(e.target.value)} inputMode="numeric" maxLength={3} />
+            </label>
+          </div>
+        ) : (
+          <label>Paziente
+            <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Cognome Nome" autoFocus={!paziente} required />
+          </label>
+        )}
+        {az.esteso && (
+          <label>Diagnosi / motivo del ricovero
+            <input value={diagnosi} onChange={(e) => setDiagnosi(e.target.value)} placeholder="es. Ictus ischemico ACM sx trombolisato" />
+          </label>
+        )}
         <label>Data di ricovero <span className="grigio">(G{T.giornoRicovero(dataRic) ?? 1} oggi)</span>
           <input type="date" value={dataRic} max={T.oggiLocale()} onChange={(e) => setDataRic(e.target.value)} />
         </label>
         <label>Appunti
-          <textarea rows={5} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Diagnosi, terapia, cose da ricordare…" />
+          <textarea rows={az.esteso ? 3 : 5} value={note} onChange={(e) => setNote(e.target.value)}
+            placeholder={az.esteso ? 'Cose da ricordare (il decorso va nel 📓 Diario)' : 'Diagnosi, terapia, cose da ricordare…'} />
         </label>
         {!paziente && pacchetti.length > 0 && (
           <label>📋 Pacchetto di attività iniziale
@@ -1339,6 +1473,12 @@ function FormAttivita({ chiudi, az, a, paziente, profili, medici = [] }) {
   const [ogni, setOgni] = useState(a.ripeti_ore || 6)
   const [orari, setOrari] = useState(T.leggiOrari(a.ripeti_orari).join(' ') || '08:00 12:00 18:00')
   const [assegnata, setAssegnata] = useState(a.assegnata_a || '')
+  const [tipo, setTipo] = useState(a.tipo || 'promemoria')
+  const [data, setData] = useState(a.data || null)
+  const [dataFine, setDataFine] = useState(a.data_fine || null)
+  const [esito, setEsito] = useState(a.esito || '')
+  const [nota, setNota] = useState(a.nota || '')
+  const storia = az.esteso && !a.parent_id
   const oggi = T.oggiLocale()
   const attivi = medici.filter((m) => m.attivo && (!m.scadenza || m.scadenza >= oggi))
 
@@ -1350,6 +1490,7 @@ function FormAttivita({ chiudi, az, a, paziente, profili, medici = [] }) {
       ripeti_ore: rip === 'ore' ? Number(ogni) : null,
       ripeti_orari: rip === 'orari' ? (T.leggiOrari(orari).join(',') || null) : null,
       assegnata_a: assegnata || null,
+      ...(storia ? { tipo, data, data_fine: tipo === 'terapia' ? dataFine : null, esito: esito.trim(), nota: nota.trim() } : {}),
     }
     let sc = T.daInputLocale(scad)
     // ripetizione appena impostata e nessun orario: parto dalla prima scadenza utile
@@ -1364,9 +1505,34 @@ function FormAttivita({ chiudi, az, a, paziente, profili, medici = [] }) {
     <Foglio titolo={paziente.nome} chiudi={chiudi}>
       <SceltaStato a={a} az={az} profili={profili} dopo={chiudi} />
       <form onSubmit={salva} className="form">
-        <label>Attività
-          <textarea rows={3} value={testo} onChange={(e) => setTesto(e.target.value)} />
+        <label>{storia ? 'Voce' : 'Attività'}
+          <textarea rows={storia ? 2 : 3} value={testo} onChange={(e) => setTesto(e.target.value)} />
         </label>
+        {storia && (
+          <>
+            <div className="scelta-tipo" role="group" aria-label="Tipo di voce">
+              {V.TIPI.map((t) => (
+                <button type="button" key={t.v} className={`btn ${tipo === t.v ? 'attivo' : ''}`} onClick={() => setTipo(t.v)}>{t.icona} {t.nome}</button>
+              ))}
+            </div>
+            <CampoData etichetta={tipo === 'terapia' ? 'Dal' : 'Data'} valore={data} cambia={setData} />
+            {tipo === 'terapia' && <CampoData etichetta="Al" valore={dataFine} cambia={setDataFine} min={data || undefined} scorciatoie={[['Oggi', 0], ['Domani', 1]]} />}
+            <label>Esito
+              <textarea rows={2} value={esito} onChange={(e) => setEsito(e.target.value)} placeholder="Il risultato, in poche parole" />
+            </label>
+            <div className="bottoni scorciatoie">
+              {V.ESITI_RAPIDI.map((x) => (
+                <button type="button" key={x} className="btn" onClick={() => setEsito((v) => (v.trim() ? `${v.trim()}; ${x.toLowerCase()}` : x))}>{x}</button>
+              ))}
+            </div>
+            <label>Nota <span className="grigio">(chi chiamare, dove è stato spedito…)</span>
+              <input value={nota} onChange={(e) => setNota(e.target.value)} />
+            </label>
+          </>
+        )}
+        {/* scadenza, ripetizione e assegnazione servono di rado: stanno in un riquadro richiudibile */}
+        <details className="avanzate" open={!storia || Boolean(a.scadenza || a.ripeti_ore || a.ripeti_orari || a.assegnata_a || a.guardia)}>
+        <summary>Scadenza, ripetizione, assegnazione</summary>
         <label>Da fare entro
           <div className="riga-form">
             <input type="datetime-local" value={scad} onChange={(e) => setScad(e.target.value)} />
@@ -1412,6 +1578,7 @@ function FormAttivita({ chiudi, az, a, paziente, profili, medici = [] }) {
           <input type="checkbox" checked={guardia} onChange={(e) => setGuardia(e.target.checked)} />
           🌙 Per la guardia
         </label>
+        </details>
         <p className="grigio piccolo">
           Creata da {profili[a.creata_da] ?? '—'} · {quando(a.creata_il)}
           {a.fatta && <><br />Fatta da {profili[a.fatta_da] ?? '—'} · {quando(a.fatta_il)}</>}

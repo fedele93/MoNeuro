@@ -90,7 +90,8 @@ export default function Consulenze({ idIniziale, daPaziente, chiudi, mostraToast
   }, [scriviOra])
 
   async function nuova() {
-    const c = { id: uuid(), creata_il: new Date().toISOString(), aggiornata_il: new Date().toISOString(), ...M.consulenzaNuova() }
+    // una consulenza nasce come "appunto veloce": un solo campo libero, da completare dopo se serve
+    const c = { id: uuid(), creata_il: new Date().toISOString(), aggiornata_il: new Date().toISOString(), ...M.consulenzaNuova(), veloce: true }
     const { error } = await supabase.from('consulenze').insert(c)
     if (error) return mostraToast?.(error.message, null, 'errore')
     setBozza(c)
@@ -229,14 +230,23 @@ export default function Consulenze({ idIniziale, daPaziente, chiudi, mostraToast
         </div>
         <label className="campo"><span className="campo-nome">Quesito</span>
           <input value={bozza.quesito} placeholder="Perché ti hanno chiamato" onChange={(e) => modifica({ quesito: e.target.value })} /></label>
-        <label className="campo"><span className="campo-nome">Tipo di consulenza</span>
+        {!bozza.veloce && <label className="campo"><span className="campo-nome">Tipo di consulenza</span>
           <select value={bozza.scenario} onChange={(e) => modifica({ scenario: e.target.value })}>
             <option value="">— scegli per avere il promemoria —</option>
             {SCENARI.map((s) => <option key={s.id} value={s.id}>{s.nome}</option>)}
-          </select></label>
+          </select></label>}
       </div>
 
-      {scenario && (scenario.promemoria.length > 0 || scenario.prontuario.length > 0 || scenario.schemi.length > 0) && (
+      {bozza.veloce && (
+        <div className="slot">
+          <Area etichetta="Appunti" {...campo('storia')} placeholder="Scrivi liberamente mentre visiti: lo sistemi dopo" righe={6} />
+          <button type="button" className="btn-largo" onClick={() => modifica({ veloce: false })}>Passa alla scheda completa →</button>
+          <p className="meta">La scheda completa ha promemoria, esame obiettivo con frasi rapide, conclusione e indicazioni, e compone il testo
+            della consulenza. Questi appunti restano nel campo "Storia attuale".</p>
+        </div>
+      )}
+
+      {!bozza.veloce && scenario && (scenario.promemoria.length > 0 || scenario.prontuario.length > 0 || scenario.schemi.length > 0) && (
         <details className="slot promemoria" open>
           <summary>Promemoria: {scenario.nome}</summary>
           {scenario.promemoria.length > 0 && <ul>{scenario.promemoria.map((x, i) => <li key={i}>{x}</li>)}</ul>}
@@ -252,6 +262,7 @@ export default function Consulenze({ idIniziale, daPaziente, chiudi, mostraToast
         </details>
       )}
 
+      {!bozza.veloce && <>
       <div className="slot">
         <Area etichetta="Allergie" {...campo('allergie')} placeholder="es. nega allergie" righe={1} />
         <Area etichetta="Anamnesi patologica remota (APR)" {...campo('apr')} placeholder="es. IA, DM2, FA in DOAC" />
@@ -289,6 +300,7 @@ export default function Consulenze({ idIniziale, daPaziente, chiudi, mostraToast
         <BottoneCopia etichetta="Copia il testo" disabled={!testo} testo={() => testo} />
         <p className="meta">Il testo non contiene né nome né sigla: va incollato nella richiesta del paziente giusto nel gestionale. Rileggilo sempre prima di firmare.</p>
       </div>
+      </>}
 
       {ricovero ? (
         <div className="slot">

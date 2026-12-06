@@ -577,3 +577,59 @@ a.btn { text-decoration: none; text-align: center; display: block; }
   border: 1px solid var(--line); border-radius: 23px; background: var(--card); color: var(--text); text-decoration: none; cursor: pointer;
 }
 .rubrica .chiama { background: var(--primary); border-color: var(--primary); }
+
+/* ============================================================
+   VOCI "CON UNA STORIA": tipo, data, esito, nota; fatte sempre visibili
+   ============================================================ */
+.nome .eta { font-weight: 400; color: var(--muted); }
+.tag-dim { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 10px; background: var(--ok); color: #fff; white-space: nowrap; }
+.diagnosi { margin: 0 10px 4px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.righe-ricovero { display: flex; gap: 6px; margin: 6px 10px; }
+.righe-ricovero .riga-strumento { margin: 0; flex: 1 1 0; min-width: 0; padding: 8px; }
+.righe-ricovero .riga-strumento.stretta { flex: 0 0 auto; width: auto; }
+.riga-strumento.vuota .rs-valore { font-style: italic; }
+.riga-strumento.riordina { margin: 6px 10px; width: calc(100% - 20px); background: var(--warn-soft, #fff3cd); }
+.filtro-tipi { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 10px; }
+.tag-data {
+  display: inline-block; font-size: 11px; font-weight: 700; padding: 0 6px; margin-right: 5px; border-radius: 8px;
+  background: var(--primary-soft); color: var(--text); white-space: nowrap; vertical-align: middle;
+}
+.tipo-voce { font-size: 12px; }
+.esito { font-weight: 700; }
+.nota-voce { display: block; color: var(--muted); }
+.piu-esito { flex: 0 0 auto; }
+.titolo-storia {
+  display: flex; justify-content: space-between; width: 100%; padding: 6px 12px; border: 0; border-top: 1px solid var(--line);
+  background: var(--bg); color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; cursor: pointer;
+}
+/* le voci fatte restano leggibili: niente testo barrato, solo un tono più tenue e la spunta */
+.attivita.storia .att > .riga .testo { text-decoration: none; opacity: 1; color: var(--text); }
+.attivita.storia .att > .riga .testo > span { text-decoration: none; }
+.attivita.storia .att .check { opacity: .55; }
+.attivita.storia .att { background: color-mix(in srgb, var(--bg) 60%, transparent); }
+
+/* moduli */
+.riga-campi { display: flex; gap: 8px; }
+.riga-campi .cresce { flex: 1 1 0; min-width: 0; }
+.riga-campi .stretto { flex: 0 0 72px; }
+.scelta-tipo { display: flex; flex-wrap: wrap; gap: 6px; }
+.scelta-tipo .btn, .scorciatoie .btn { flex: 1 1 auto; padding: 6px 8px; font-size: 13px; }
+.btn.attivo { background: var(--primary); color: #fff; border-color: var(--primary); }
+.scorciatoie { margin-top: 4px; }
+details.avanzate { border-top: 1px solid var(--line); padding-top: 8px; }
+details.avanzate > summary { cursor: pointer; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+details.avanzate[open] { display: flex; flex-direction: column; gap: 12px; }
+.riga-diario { display: flex; align-items: flex-start; gap: 6px; padding: 8px 0; border-top: 1px dashed var(--line); font-size: 14px; }
+pre.riepilogo { white-space: pre-wrap; font: inherit; font-size: 14px; line-height: 1.5; max-height: 55vh; overflow: auto; margin: 0 0 8px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.riga-riordino { display: flex; gap: 8px; align-items: flex-start; padding: 10px 0; border-top: 1px dashed var(--line); font-size: 14px; }
+.riga-riordino > input { width: 22px; height: 22px; flex: 0 0 22px; margin-top: 2px; }
+.riga-riordino.spenta .dopo, .riga-riordino.spenta .prima { opacity: .45; }
+.riga-riordino .prima { color: var(--muted); font-size: 13px; }
+.riga-riordino .dopo { margin-top: 2px; }
+.riga-riordino .scelte { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.riga-riordino .scelte select { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+.riga-riordino .scelte .spunta { font-size: 13px; }
+@media print { .righe-ricovero, .filtro-tipi, .riga-strumento.riordina, .piu-esito { display: none !important; } }
+.attivita.storia .att > .riga .testo > span { color: var(--text); }
+.diagnosi .eta { font-weight: 400; color: var(--muted); }

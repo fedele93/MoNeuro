@@ -194,11 +194,15 @@ const PREDEFINITI = {
     sdo: null,          // codici della scheda di dimissione: { principale, secondarie, procedure }
     impegnative: null,  // prestazioni da richiedere: { voci: [codici numerici], quesito }
     consulenza_id: null, // consulenza da cui è nato il ricovero, se c'è
+    eta: '', diagnosi: '',                              // età e diagnosi / motivo del ricovero
+    dim_data: null, dim_destinazione: '', dim_note: '', // dimissione prevista
+    diario: [],                                         // note di decorso: [{ id, data, testo, creata_il }]
   }),
   attivita: () => ({
     parent_id: null, urgente: false, fatta: false, creata_da: UTENTE_LOCALE, creata_il: adesso(),
     fatta_da: null, fatta_il: null, guardia: false, ora: null, scadenza: null, ripeti_ore: null,
     ripeti_orari: null, assegnata_a: null, stato: null, stato_il: null, stato_da: null,
+    tipo: null, data: null, data_fine: null, esito: '', nota: '', // voce "con una storia" (vedi voci.js)
   }),
   pacchetti: () => ({ ordine: 0, voci: [], aggiornato_il: adesso() }),
   richieste_accesso: () => ({ messaggio: '', stato: 'in_attesa', creata_il: adesso(), gestita_da: null, gestita_il: null }),
