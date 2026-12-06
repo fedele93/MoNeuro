@@ -83,7 +83,7 @@ A ogni costruzione `scripts/prendi-strumenti.mjs` li copia qui:
 
 | Cosa | Da (Neurologia per schemi) | A (qui, non versionato) |
 |---|---|---|
-| Strumenti | `reparto-src/src/{sdo,impegnative,strumenti}` | `src/sdo`, `src/impegnative`, `src/strumenti` |
+| Strumenti | `strumenti-src/src/{sdo,impegnative,strumenti}` | `src/sdo`, `src/impegnative`, `src/strumenti` |
 | Dati (ICD-9, ICD-10, catalogo…) | `data/*.json` | `public/data/` |
 | Prontuario | `strumenti/prontuario.html` | `public/prontuario.html` |
 
@@ -118,11 +118,13 @@ Una modifica fatta in Neurologia per schemi (per esempio un nuovo codice)
 entra in questa app alla costruzione successiva: basta rilanciare il workflow
 o pubblicare una nuova versione.
 
-## Passare dalla sezione "Reparto" di Neurologia per schemi
+## Passare dalla vecchia sezione "Reparto" di Neurologia per schemi
 
-Chi ha usato la sezione Reparto dentro Neurologia per schemi può portare qui i
-propri dati: lì ⚙︎ Impostazioni → *Salva backup* (o *Condividi backup*), qui
-⚙︎ Impostazioni → *Ripristina backup*. Il formato è lo stesso.
+Per un breve periodo questa app è stata una sezione del sito Neurologia per
+schemi. Chi l'ha usata lì può portare qui i propri dati: nella vecchia sezione
+⚙︎ Impostazioni → *Salva backup* (o *Condividi backup*), qui ⚙︎ Impostazioni →
+*Ripristina backup*. Il formato è lo stesso. La vecchia sezione non è più
+aggiornata e verrà rimossa.
 
 ## Struttura del progetto
 
