@@ -197,6 +197,7 @@ const PREDEFINITI = {
     eta: '', diagnosi: '',                              // età e diagnosi / motivo del ricovero
     dim_data: null, dim_destinazione: '', dim_note: '', // dimissione prevista
     diario: [],                                         // note di decorso: [{ id, data, testo, creata_il }]
+    cartella: null,                                     // adempimenti di cartella: { <voce>: { s, nota, il } } (vedi cartella.js)
   }),
   attivita: () => ({
     parent_id: null, urgente: false, fatta: false, creata_da: UTENTE_LOCALE, creata_il: adesso(),

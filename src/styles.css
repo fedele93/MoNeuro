@@ -633,3 +633,19 @@ pre.riepilogo { white-space: pre-wrap; font: inherit; font-size: 14px; line-heig
 @media print { .righe-ricovero, .filtro-tipi, .riga-strumento.riordina, .piu-esito { display: none !important; } }
 .attivita.storia .att > .riga .testo > span { color: var(--text); }
 .diagnosi .eta { font-weight: 400; color: var(--muted); }
+
+/* --- Cartella: ingresso, SDO, dimissione --- */
+.riga-strumento.cartella { margin: 6px 10px; width: calc(100% - 20px); }
+.riga-strumento.cartella.richiamo { background: var(--warn-soft, #fff3cd); }
+.tag-cartella { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 10px; background: var(--warn-soft, #fff3cd); color: var(--text); white-space: nowrap; }
+.fase-cartella { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.fase-cartella h3 { font-size: 15px; display: flex; justify-content: space-between; align-items: baseline; }
+.voce-cartella { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.voce-cartella .vc-riga { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px 8px 10px; }
+.voce-cartella input[type="checkbox"] { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.voce-cartella .vc-testo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; background: none; border: 0; padding: 0; font: inherit; font-size: 15px; color: var(--text); cursor: pointer; }
+.voce-cartella .vc-sotto { font-size: 12.5px; color: var(--muted); }
+.voce-cartella.fatta .vc-titolo { color: var(--muted); text-decoration: line-through; }
+.voce-cartella.no { opacity: .65; }
+.voce-cartella .vc-nota { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; }
+@media print { .riga-strumento.cartella, .tag-cartella { display: none !important; } }

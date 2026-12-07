@@ -8,6 +8,7 @@ locale (quella predefinita) non serve nulla di tutto questo.
 | `1-base.sql` | Schema di base: è quello originale di MoNeuro (utenti, reparti, letti, pazienti, attività, notifiche). Si esegue **una sola volta**, su un database nuovo. |
 | `2-ospedali-rubrica.sql` | Più ospedali, tre ruoli (super, amministratore di ospedale, medico), separazione dei dati tra ospedali, rubrica. Si può rieseguire. |
 | `3-voci-con-storia.sql` | Colonne per le voci con tipo, data ed esito e per età, diagnosi, dimissione e diario del paziente. Solo colonne nuove; si può rieseguire. |
+| `4-cartella.sql` | Una colonna per la cartella del paziente (adempimenti di ingresso, SDO e dimissione). Solo una colonna nuova; si può rieseguire. |
 | `functions/admin/` | Funzione server per creare utenti, reimpostare password, eliminare account. |
 | `functions/notifica/` | Funzione server per le notifiche push. |
 

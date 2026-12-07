@@ -52,6 +52,33 @@ in `src/voci.js`; le finestre in `src/Ricovero.jsx`. In modalità online
 servono le colonne aggiunte da `supabase/3-voci-con-storia.sql`: finché non
 ci sono, l'app online si comporta come prima.
 
+## Cartella: ingresso, SDO, dimissione
+
+Accanto all'elenco clinico ogni paziente ha una riga **📁 Cartella**: gli
+adempimenti "di carta" del ricovero, sempre gli stessi, in tre momenti.
+
+- **Ingresso**: frontespizio (nome e cognome, data e ora d'ingresso), consenso
+  al trattamento dei dati (3 firme), contatti di un familiare, riconciliazione
+  terapeutica.
+- **SDO**: diagnosi e procedure. In locale si spuntano da sole quando i codici
+  sono nella cartella SDO del paziente.
+- **Dimissione**: terapia domiciliare, lettera firmata e consegnata,
+  prescrizioni su Edotto, certificato di malattia su SIST, data e ora di
+  uscita, dimissione in cartella clinica e poi su Edotto.
+
+Ogni voce si spunta, si segna come *non serve* o riceve una nota. Le voci che
+hanno un ordine (la dimissione in cartella dopo la lettera, quella su Edotto
+dopo la cartella) lo ricordano. A scheda chiusa compare un richiamo 📁 dal
+secondo giorno se manca qualcosa dell'ingresso, e quando la dimissione è per
+oggi o domani; "Dimetti ora" avvisa di ciò che manca.
+
+Nelle proposte di procedure della SDO gli esami ematici non compaiono e un
+esame ripetuto è proposto una volta sola.
+
+L'elenco delle voci è in `src/cartella.js` (per cambiarlo basta modificare
+`VOCI`); la finestra in `src/Ricovero.jsx`. In modalità online serve la colonna
+aggiunta da `supabase/4-cartella.sql`: finché non c'è, la riga non compare.
+
 ## Due modalità
 
 - **Locale (predefinita).** Nessun server e nessun login: i dati stanno solo
