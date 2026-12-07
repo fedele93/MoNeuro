@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import Foglio from './Foglio'
 import * as V from './voci.js'
 import * as T from './tempi'
+import * as C from './cartella.js'
 import { BottoneCopia } from './strumenti/comuni'
 
 // =====================================================================
@@ -99,10 +100,102 @@ export function FormDimissione({ chiudi, az, paziente, letto, pacchetti = [], ap
         {V.haDimissione(paziente) && (
           <button className="btn" onClick={() => { az.modificaPaziente(paziente, { dim_data: null, dim_destinazione: '', dim_note: '' }); chiudi() }}>Togli la programmazione</button>
         )}
+        {az.conCartella && (
+          <button className="btn" onClick={() => apri({ tipo: 'cartella', paziente, letto })}>📁 Cartella: {C.etichetta(paziente)}</button>
+        )}
         <button className="btn pericolo" onClick={() => {
-          if (confirm(`Dimettere ${paziente.nome}? Il letto tornerà libero.`)) { az.dimetti(paziente); chiudi() }
+          const mancano = az.conCartella ? C.riepilogo(paziente).mancanti : []
+          const avviso = mancano.length ? `\n\nIn cartella manca ancora: ${mancano.map((v) => v.breve).join(', ')}.` : ''
+          if (confirm(`Dimettere ${paziente.nome}? Il letto tornerà libero.${avviso}`)) { az.dimetti(paziente); chiudi() }
         }}>Dimetti ora</button>
       </div>
+    </Foglio>
+  )
+}
+
+// ---------------------------------------------------------------- CARTELLA
+/**
+ * Le cose "di carta" del ricovero, in tre momenti: ingresso, SDO, dimissione (vedi cartella.js).
+ * Tocca una voce per spuntarla; ✎ apre la nota e "non serve".
+ */
+export function FormCartella({ chiudi, az, paziente, apriVista, sdoApribile }) {
+  // il paziente ricevuto all'apertura non si aggiorna: tengo qui lo stato e lo salvo a ogni modifica
+  const [cartella, setCartella] = useState(paziente.cartella || {})
+  const [aperta, setAperta] = useState(null)   // voce di cui si sta scrivendo la nota
+  const [bozza, setBozza] = useState('')
+  const paz = { ...paziente, cartella }
+  const r = C.riepilogo(paz)
+
+  function scrivi(id, patch) {
+    const nuova = C.conVoce(cartella, id, patch)
+    setCartella(nuova)
+    az.modificaPaziente(paziente, { cartella: nuova })
+  }
+  function spunta(v) {
+    const st = C.statoVoce(paz, v.id)
+    if (st.auto) return                          // risulta dai codici SDO: si cambia da lì
+    if (st.s === 'fatta') return scrivi(v.id, { s: '' })
+    const prima = C.daFarePrima(paz, v.id)
+    if (prima.length && !confirm(`Di norma prima va fatto: ${prima.map((x) => x.breve).join(', ')}.\nSegnare comunque?`)) return
+    scrivi(v.id, { s: 'fatta' })
+  }
+  function apriNota(v) {
+    if (aperta === v.id) return setAperta(null)
+    setAperta(v.id)
+    setBozza(C.statoVoce(paz, v.id).nota)
+  }
+  const apriSdo = () => { chiudi(); apriVista({ tipo: 'sdo', paziente }) }
+  const info = {
+    frontespizio_in: paziente.data_ricovero ? `Ingresso: ${V.dataBreve(paziente.data_ricovero)}` : '',
+    frontespizio_out: paziente.dim_data ? `Dimissione prevista: ${V.dataBreve(paziente.dim_data)}` : '',
+  }
+
+  return (
+    <Foglio titolo={`Cartella · ${paziente.nome}`} chiudi={chiudi}>
+      <p className="grigio piccolo">
+        {r.mancanti.length === 0 ? 'Tutto fatto.' : `${r.fatte} di ${r.totale} fatte.`} Tocca una voce per spuntarla; ✎ per una nota o per segnare che non serve.
+      </p>
+      {r.fasi.map((f) => (
+        <div key={f.v} className="fase-cartella">
+          <h3>{f.nome} <span className="grigio">{f.fatte}/{f.totale}</span></h3>
+          {C.VOCI.filter((v) => v.fase === f.v).map((v) => {
+            const st = C.statoVoce(paz, v.id)
+            const prima = st.s === '' ? C.daFarePrima(paz, v.id) : []
+            return (
+              <div key={v.id} className={`voce-cartella ${st.s === 'fatta' ? 'fatta' : ''} ${st.s === 'no' ? 'no' : ''}`}>
+                <div className="vc-riga">
+                  <input type="checkbox" checked={st.s === 'fatta'} disabled={st.s === 'no' || st.auto}
+                    aria-label={v.testo} onChange={() => spunta(v)} />
+                  <button type="button" className="vc-testo" onClick={() => (st.s === 'no' ? apriNota(v) : spunta(v))}>
+                    <span className="vc-titolo">{v.testo}</span>
+                    {st.s === 'no' && <span className="vc-sotto">non serve</span>}
+                    {st.auto && <span className="vc-sotto">dai codici SDO del paziente</span>}
+                    {st.nota && <span className="vc-sotto">📝 {st.nota}</span>}
+                    {info[v.id] && st.s !== 'no' && <span className="vc-sotto">{info[v.id]}</span>}
+                    {prima.length > 0 && <span className="vc-sotto">dopo: {prima.map((x) => x.breve).join(', ')}</span>}
+                    {v.aiuto && st.s === '' && <span className="vc-sotto">{v.aiuto}</span>}
+                  </button>
+                  <button type="button" className="icona" aria-label="Nota, oppure non serve" aria-expanded={aperta === v.id} onClick={() => apriNota(v)}>✎</button>
+                </div>
+                {aperta === v.id && (
+                  <div className="vc-nota">
+                    <input value={bozza} autoFocus placeholder={`Nota${v.nota ? `: ${v.nota}` : ''}`} onChange={(e) => setBozza(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { scrivi(v.id, { nota: bozza }); setAperta(null) } }} />
+                    <div className="bottoni">
+                      <button type="button" className="btn primario" onClick={() => { scrivi(v.id, { nota: bozza }); setAperta(null) }}>Salva la nota</button>
+                      {st.s === 'no'
+                        ? <button type="button" className="btn" onClick={() => { scrivi(v.id, { s: '', nota: bozza }); setAperta(null) }}>Serve</button>
+                        : !st.auto && <button type="button" className="btn" onClick={() => { scrivi(v.id, { s: 'no', nota: bozza }); setAperta(null) }}>Non serve</button>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {f.v === 'sdo' && sdoApribile && <button type="button" className="btn" onClick={apriSdo}>🏷 Apri i codici SDO</button>}
+        </div>
+      ))}
+      <p className="grigio piccolo">Le note restano sul dispositivo come il resto: per il familiare scrivi chi è, il numero resta in cartella.</p>
     </Foglio>
   )
 }

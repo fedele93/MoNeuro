@@ -13,7 +13,8 @@ import Amministrazione, { èAdmin, èSuper } from './Amministrazione'
 import { INDAGINI, èIndagine } from './indagini'
 import * as T from './tempi'
 import * as V from './voci.js'
-import { FormEsito, FormDimissione, FormDiario, Riepilogo, Riordina, CampoData, daRiordinare } from './Ricovero'
+import { FormEsito, FormDimissione, FormDiario, FormCartella, Riepilogo, Riordina, CampoData, daRiordinare } from './Ricovero'
+import * as C from './cartella.js'
 
 // ---------------------------------------------------------------- utilità
 // il sito di studio da cui questa app prende Codici SDO, Impegnative e prontuario
@@ -414,6 +415,13 @@ function Principale({ session }) {
       supabase.from('pazienti').select('eta, diagnosi, dim_data, diario').limit(1),
     ]).then(([a, p]) => setEsteso(!a.error && !p.error))
   }, [])
+  // Cartella (ingresso, SDO, dimissione): in locale c'è sempre; online solo se il database
+  // ha la colonna pazienti.cartella (supabase/4-cartella.sql).
+  const [conCartella, setConCartella] = useState(locale)
+  useEffect(() => {
+    if (locale) return
+    supabase.from('pazienti').select('cartella').limit(1).then((r) => setConCartella(!r.error))
+  }, [])
 
   // --- caricamento reparto
   const carica = useCallback(async () => {
@@ -638,6 +646,7 @@ function Principale({ session }) {
     },
     io: uid,
     esteso,
+    conCartella,
     schedaAperta: (pid) => schedeAperte.has(pid),
     // una sola scheda aperta alla volta: aprendone una si chiudono le altre
     alternaScheda(pid, val) {
@@ -651,7 +660,7 @@ function Principale({ session }) {
         return n
       })
     },
-  }), [uid, esegui, mostraToast, letti, repId, sottoAperte, schedeAperte, esteso])
+  }), [uid, esegui, mostraToast, letti, repId, sottoAperte, schedeAperte, esteso, conCartella])
 
   // --- dati derivati
   // solo le attività dei pazienti ancora ricoverati (quelle dei dimessi restano come storico)
@@ -934,7 +943,9 @@ function VistaSdo({ paziente, az, chiudi }) {
   useEffect(() => {
     if (!pid) return
     supabase.from('attivita').select('*').eq('paziente_id', pid).then(({ data }) =>
-      setAttivita((data || []).filter((a) => a.fatta || a.stato === 'da_scaricare')))
+      // regole SDO: gli esami ematici non sono procedure da codificare, quindi non vengono proposti;
+      // gli esami ripetuti li riunisce già lo strumento (più TC = una sola proposta)
+      setAttivita((data || []).filter((a) => (a.fatta || a.stato === 'da_scaricare') && C.daCodificare(a))))
   }, [pid])
   const iniziale = useMemo(() => {
     if (paziente) return paziente.sdo
@@ -1069,6 +1080,7 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
   const tipiPresenti = az.esteso ? V.TIPI.filter((t) => radici.some((a) => V.tipoDi(a).v === t.v)) : []
   const nRiordino = az.esteso && aperta ? daRiordinare(paziente, attivita) : 0
   const giorniDim = V.giorniAllaDimissione(paziente)
+  const nCartella = az.conCartella ? C.daRichiamare(paziente, T.giornoRicovero(paziente.data_ricovero), giorniDim) : 0
   // aprendo la scheda si aprono anche le sotto-attività (poi si chiudono una a una con la freccia)
   function alternaScheda() {
     if (!aperta) radici.filter((r) => figliDi(r.id).length > 0).forEach((r) => az.alterna(r.id, true))
@@ -1083,6 +1095,7 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
         {/* a scheda chiusa l'età sta accanto al nome; a scheda aperta scende nella riga della diagnosi, dove c'è posto */}
         <span className="nome">{paziente.nome}{!aperta && V.etaTesto(paziente) && <span className="eta"> · {V.etaTesto(paziente)}</span>}</span>
         {giorniDim !== null && giorniDim <= 1 && <span className="tag-dim" title="Dimissione prevista">🏠 {giorniDim === 0 ? 'oggi' : giorniDim === 1 ? 'domani' : V.dataBreve(paziente.dim_data)}</span>}
+        {!aperta && nCartella > 0 && <span className="tag-cartella" title="Cose da fare in cartella">📁 {nCartella}</span>}
         {aperta && paziente.data_ricovero && <span className="giorno" title="Giornata di ricovero">G{T.giornoRicovero(paziente.data_ricovero)}</span>}
         {aperte > 0 && <span className="badge">{aperte}</span>}
         <span className="freccia-scheda" aria-hidden="true">{aperta ? '▾' : '▸'}</span>
@@ -1123,6 +1136,12 @@ function Letto({ letto, paziente, attivita, profili, az, apri, apriVista, eviden
               <span className="rs-nome">🧾</span>
             </button>
           </div>
+        )}
+        {az.conCartella && (
+          <button type="button" className={`riga-strumento cartella ${nCartella > 0 ? 'richiamo' : ''}`} onClick={() => apri({ tipo: 'cartella', paziente, letto })}>
+            <span className="rs-nome">📁 Cartella</span>
+            <span className="rs-valore">{C.etichetta(paziente)}</span>
+          </button>
         )}
         {/* codici della scheda di dimissione: esistono solo nell'archivio locale */}
         {locale && (
@@ -1318,6 +1337,7 @@ function Modale(props) {
     case 'esito': return <FormEsito {...props} a={m.a} />
     case 'dimissione': return <FormDimissione {...props} paziente={m.paziente} letto={m.letto} />
     case 'diario': return <FormDiario {...props} paziente={m.paziente} />
+    case 'cartella': return <FormCartella {...props} paziente={m.paziente} sdoApribile={locale} />
     case 'riepilogo': return <Riepilogo {...props} paziente={m.paziente} />
     case 'riordina': return <Riordina {...props} paziente={m.paziente} />
     case 'admin': return <Amministrazione {...props} iniziale={m.iniziale} aggiornaConteggio={props.setRichiesteAttesa} />
